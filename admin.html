@@ -37,7 +37,7 @@ table{border-collapse:collapse}td{padding:3px 8px 3px 0}input{width:90px;backgro
     const c = window.__GameCfgMerged();
     document.getElementById('cfg').innerHTML = FIELDS.map(f => `<tr><td>${f[1]}</td><td><input data-p="${f[0]}" value="${+(+get(c, f[0])).toFixed(4)}"></td></tr>`).join('');
     const ph = G.perHour(c);
-    document.getElementById('est').textContent = `约 ${Math.round(ph)} 颗/小时（不含流星雨）→ 909 颗约 ${(909 / ph).toFixed(1)} 小时，4909 颗约 ${(4909 / ph).toFixed(1)} 小时，19999 颗约 ${Math.round(19999 / ph)} 小时；服务端 1 小时最多接受 +${G.growthCap(c, 3600)}`;
+    document.getElementById('est').textContent = `约 ${Math.round(ph)} 颗/小时（不含流星雨）→ 909 颗约 ${(Math.round(909 / ph * 2) / 2).toFixed(1)} 小时，4909 颗约 ${(Math.round(4909 / ph * 2) / 2).toFixed(1)} 小时，19999 颗约 ${Math.round(19999 / ph)} 小时；服务端 1 小时最多接受 +${G.growthCap(c, 3600)}`;
   }
   document.getElementById('saveCfg').onclick = () => {
     const c = window.__GameCfgMerged(), o = JSON.parse(JSON.stringify(c));
