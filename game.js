@@ -207,10 +207,16 @@ function updateDecor(dt) {
   if (decorT <= 0) {
     decorT = rand(0.4, 1.6) * 60 / Math.max(1, GC.decorPerMin);
     const dir = Math.random() < 0.5 ? 1 : -1, ang = rand(20, 50) * Math.PI / 180, sp = rand(320, 520);
-    decor.push({ x: rand(0.05, 0.95) * W, y: rand(0.03, 0.42) * H, vx: dir * Math.cos(ang) * sp, vy: Math.sin(ang) * sp, len: rand(28, 60), life: rand(0.35, 0.7), age: 0 });
+    decor.push({ x: rand(0.05, 0.95) * W, y: rand(0.03, 0.42) * H, vx: dir * Math.cos(ang) * sp, vy: Math.sin(ang) * sp, len: rand(18, 36), life: rand(0.35, 0.7), age: 0 });
   }
   for (const d of decor) { d.age += dt; d.x += d.vx * dt; d.y += d.vy * dt; }
   decor = decor.filter(d => d.age < d.life);
+}
+// 锥形拖尾：头部宽 w、尾端收成尖（宽 0），用填充楔形 + 沿拖尾方向的渐变
+function taper(x, y, tx, ty, w, fill) {
+  const dx = x - tx, dy = y - ty, l = Math.hypot(dx, dy) || 1, nx = -dy / l * w / 2, ny = dx / l * w / 2;
+  ctx.fillStyle = fill; ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(x + nx, y + ny);
+  ctx.arc(x, y, w / 2, Math.atan2(ny, nx), Math.atan2(ny, nx) + Math.PI, true); ctx.closePath(); ctx.fill();
 }
 function drawDecor() {
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
@@ -218,7 +224,7 @@ function drawDecor() {
     const k = Math.sin(Math.PI * d.age / d.life), sp = Math.hypot(d.vx, d.vy);
     const tx = d.x - d.vx / sp * d.len, ty = d.y - d.vy / sp * d.len;
     const g = ctx.createLinearGradient(d.x, d.y, tx, ty); g.addColorStop(0, 'rgba(220,235,255,' + (0.55 * k) + ')'); g.addColorStop(1, 'rgba(220,235,255,0)');
-    ctx.strokeStyle = g; ctx.lineWidth = 1.1; ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.lineTo(tx, ty); ctx.stroke();
+    taper(d.x, d.y, tx, ty, 1.4, g);   // 锥形：头 1.4px → 尾端 0
   }
   ctx.restore();
 }
@@ -358,14 +364,16 @@ function drawMeteors() {
   for (const m of meteors) {
     const A = m.alpha * (m.fin == null ? 1 : m.fin);
     const sp = Math.hypot(m.vx, m.vy), ux = m.vx / sp, uy = m.vy / sp;
-    const tx = m.x - ux * m.len, ty = m.y - uy * m.len, c = m.col.join(',');
-    // 外层柔光尾巴（宽、淡）+ 内层亮尾巴（细、亮）
+    // v1.3.1 拖尾：只缩画出来的长度（m.len 不变 → 点击判定区不变），锥形从头到尾渐细渐淡、尾端收尖
+    const TS = (GC.meteorStyle && GC.meteorStyle.tail) || {}, tl = m.len * (TS.lenK || 0.6);
+    const tx = m.x - ux * tl, ty = m.y - uy * tl, c = m.col.join(',');
+    // 外层柔光楔形（头宽 = 流星头直径）+ 内层亮芯楔形（更细、更亮）
     const g0 = ctx.createLinearGradient(m.x, m.y, tx, ty);
-    g0.addColorStop(0, 'rgba(' + c + ',' + (0.35 * A) + ')'); g0.addColorStop(0.5, 'rgba(' + c + ',' + (0.12 * A) + ')'); g0.addColorStop(1, 'rgba(' + c + ',0)');
-    ctx.strokeStyle = g0; ctx.lineWidth = m.r * 3.2; ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.lineTo(tx, ty); ctx.stroke();
+    g0.addColorStop(0, 'rgba(' + c + ',' + (0.4 * A) + ')'); g0.addColorStop(0.45, 'rgba(' + c + ',' + (0.14 * A) + ')'); g0.addColorStop(1, 'rgba(' + c + ',0)');
+    taper(m.x, m.y, tx, ty, m.r * (TS.outerW || 2), g0);
     const g = ctx.createLinearGradient(m.x, m.y, tx, ty);
-    g.addColorStop(0, 'rgba(255,255,255,' + A + ')'); g.addColorStop(0.25, 'rgba(' + c + ',' + (0.7 * A) + ')'); g.addColorStop(1, 'rgba(' + c + ',0)');
-    ctx.strokeStyle = g; ctx.lineWidth = m.r * 1.2; ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.lineTo(tx, ty); ctx.stroke();
+    g.addColorStop(0, 'rgba(255,255,255,' + A + ')'); g.addColorStop(0.3, 'rgba(' + c + ',' + (0.6 * A) + ')'); g.addColorStop(1, 'rgba(' + c + ',0)');
+    taper(m.x, m.y, tx, ty, m.r * (TS.innerW || 0.9), g);
     const gr = m.r * (m.coupon ? 4.6 : 3.8);
     const rg = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, gr);
     rg.addColorStop(0, 'rgba(255,255,255,' + A + ')'); rg.addColorStop(0.22, 'rgba(255,255,255,' + (0.85 * A) + ')'); rg.addColorStop(0.45, 'rgba(' + c + ',' + (0.55 * A) + ')'); rg.addColorStop(1, 'rgba(' + c + ',0)');
@@ -1311,11 +1319,12 @@ function wishOrbPos() {
   const s = 0.5 + (a.t - 2.4) / 1.2 * 0.55; return { x: P.A.x + (P.B.x - P.A.x) * s, y: P.A.y + (P.B.y - P.A.y) * s };
 }
 function drawBigMeteor(x, y, ang, len, r, al) {
-  const tx = x - Math.cos(ang) * len, ty = y - Math.sin(ang) * len;
-  ctx.save(); ctx.globalAlpha = al; ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  len *= 0.65; const tx = x - Math.cos(ang) * len, ty = y - Math.sin(ang) * len;
+  ctx.save(); ctx.globalAlpha = al; ctx.globalCompositeOperation = 'lighter';
   const g = ctx.createLinearGradient(x, y, tx, ty); g.addColorStop(0, 'rgba(255,248,220,0.95)'); g.addColorStop(0.35, 'rgba(255,214,120,0.5)'); g.addColorStop(1, 'rgba(255,200,120,0)');
-  ctx.strokeStyle = g; ctx.lineWidth = r * 1.5; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke();
-  ctx.lineWidth = r * 0.5; ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - Math.cos(ang) * len * 0.4, y - Math.sin(ang) * len * 0.4); ctx.stroke();
+  taper(x, y, tx, ty, r * 1.6, g);
+  const g2 = ctx.createLinearGradient(x, y, x - Math.cos(ang) * len * 0.45, y - Math.sin(ang) * len * 0.45); g2.addColorStop(0, 'rgba(255,255,255,0.8)'); g2.addColorStop(1, 'rgba(255,255,255,0)');
+  taper(x, y, x - Math.cos(ang) * len * 0.45, y - Math.sin(ang) * len * 0.45, r * 0.6, g2);
   const hg = ctx.createRadialGradient(x, y, 0, x, y, r * 4.5); hg.addColorStop(0, 'rgba(255,255,255,1)'); hg.addColorStop(0.3, 'rgba(255,236,170,0.75)'); hg.addColorStop(1, 'rgba(255,210,120,0)');
   ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(x, y, r * 4.5, 0, 6.283); ctx.fill();
   ctx.restore();

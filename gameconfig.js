@@ -16,7 +16,7 @@ const DEFAULTS = {
   draw: { day: 1, hour: 20 },     // 每月开奖：每月 day 日 hour 点（北京时间），4 档各随机 1 位
   serverMarginPct: 25, serverMarginAbs: 6,      // 服务端校验余量
   // 可点流星的样子（又大又慢、好点）：scale = 大小倍数；crossSec = 飞过屏幕用时（秒）；hitRadius = 点击判定半径（像素，沿整条尾巴都算）
-  meteorStyle: { scale: 2, crossSec: [6, 8], hitRadius: 80, fadeInSec: 0.9 },
+  meteorStyle: { scale: 2, crossSec: [6, 8], hitRadius: 80, fadeInSec: 0.9, tail: { lenK: 0.6, outerW: 2, innerW: 0.9 } },
   firstSpawnSec: [5, 10],         // 进入游戏 5–10 秒内出现第一颗可点流星
   newbie: { minutes: 15, spawnIntervalSec: [30, 45] },   // 新玩家前 15 分钟（累计游戏时长）每 30–45 秒一颗，之后恢复正常频率
   // 背景音乐（北京时间时段，起 ≤ 时 < 止；起 > 止 表示跨午夜）。流星雨时切到 shower。

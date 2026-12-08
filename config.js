@@ -61,5 +61,5 @@ module.exports = {
   BAD_WORDS: ['客服', '官方', '管理员', '微信', '傻逼', '操你', '妈的'],
   SHARE_TITLE: '一起来数流星',
   SHARE_IMAGE: 'images/share_card.png',   // 5:4 分享卡片（500x400）
-  VERSION: '0.1.0-prototype'
+  VERSION: '1.3.1'
 };
