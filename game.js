@@ -154,7 +154,7 @@ let pickFirst = !charKind;
 const pf = { name: '', avatar: 0, first: false, editing: false, busy: false, step: 1, age: '', gender: '', interests: [], dogName: '', kb: 'name' };
 let modalT = 0;
 let gotCoupon = null, bagScroll = 0, detailUid = null;
-let nextSpawn = 8, sinceCoupon = 0, bump = 0, blinkT = 3, look = { x: 0, y: -0.6 };
+let sinceCoupon = 0, bump = 0, blinkT = 3, look = { x: 0, y: -0.6 };
 let rankArea = null;
 const openCtx = (function () { try { return wx.getOpenDataContext ? wx.getOpenDataContext() : null; } catch (e) { return null; } })();
 
@@ -177,13 +177,17 @@ refreshConfig(); setInterval(refreshConfig, 10 * 60 * 1000);
 
 // ---------------- 流星雨 ----------------
 const shower = { on: false, left: 0, dir: 1, ang: 40, coupons: 0, next: 0, banner: 0 };
+// 时钟（测试可用 setNow 模拟北京时间）+ v1.3.2 按时段排程的普通流星
+let clockOffset = 0; const gnow = () => Date.now() + clockOffset;
+const spawner = GameCfg.makeSpawner(() => GC);
+const isNewbie = () => !!(GC.newbie && playSec < GC.newbie.minutes * 60);
 function inDailyWindow() {
   const w = GC.dailyWindow; if (!w) return false;
-  const d = new Date(Date.now() + 8 * 3600000);   // 北京时间
+  const d = new Date(gnow() + 8 * 3600000);   // 北京时间
   const hh = d.getUTCHours() + d.getUTCMinutes() / 60;
   return hh >= w.startHour && hh < w.endHour;
 }
-function bjDay() { const d = new Date(Date.now() + 8 * 3600000); return d.getUTCFullYear() + '-' + (d.getUTCMonth() + 1) + '-' + d.getUTCDate(); }
+function bjDay() { const d = new Date(gnow() + 8 * 3600000); return d.getUTCFullYear() + '-' + (d.getUTCMonth() + 1) + '-' + d.getUTCDate(); }
 function scheduleShower(first) {
   const iv = GC.shower.intervalSec;
   shower.next = playTime + (first && inDailyWindow() ? rand(20, 60) : rand(iv[0], iv[1]));
@@ -230,8 +234,12 @@ function drawDecor() {
 }
 
 // ---------------- 流星 ----------------
+function bjDayOf(ms) { const d = new Date(ms + 8 * 3600000); return d.getUTCFullYear() + '-' + (d.getUTCMonth() + 1) + '-' + d.getUTCDate(); }
+function couponsToday() { const k = bjDayOf(gnow()); return bag.filter(c => c.gotAt && bjDayOf(c.gotAt) === k).length; }   // 今天（北京时间）已领张数
+function couponCapped() { return couponsToday() >= (GC.couponDailyCap != null ? GC.couponDailyCap : 5); }
 function hasActiveCoupons() {
-  return Merchants.eligibleCount(merchantList, playerCtx()) > 0;   // 按玩家画像（年龄/性别/半径/adultOnly）算还有没有可发的券
+  if (couponCapped()) return false;   // 每天最多 couponDailyCap 张：领满后当天不再出券流星
+  return Merchants.eligibleCount(merchantList, playerCtx()) > 0;   // 商家库存用完 / 不符合条件 → 0   // 按玩家画像（年龄/性别/半径/adultOnly）算还有没有可发的券
 }
 function meteorLook(coupon) {   // 可点流星（普通/券/狗狗/流星雨）统一的大小与速度
   const S = GC.meteorStyle || {}, k = S.scale || 2;
@@ -260,35 +268,41 @@ function nextIsCoupon() {
   if (!hasActiveCoupons()) return false;
   if (meteors.some(m => m.coupon)) return false;
   if (shower.on && shower.coupons >= 1) return false;
-  sinceCoupon++;
-  const win = inDailyWindow(), p = win ? GC.dailyWindow.couponRatio : GC.couponRatio, pity = win ? GC.dailyWindow.couponPity : GC.couponPity;
-  if (Math.random() < p || sinceCoupon >= pity) { sinceCoupon = 0; if (shower.on) shower.coupons++; return true; }
-  return false;
+  const r = GameCfg.couponRoll(GC, sinceCoupon, couponsToday(), true, inDailyWindow());   // 10% 随机 + 连续 15 颗没出券必出
+  sinceCoupon = r.since;
+  if (r.coupon && shower.on) shower.coupons++;
+  return r.coupon;
 }
 
+let couponChk = 0;
+function demoteCoupon(m) { if (m.coupon) { m.coupon = false; m.col = [255, 255, 255]; } }
 function updateMeteors(dt) {
   if (shower.on) {
     shower.banner += dt; shower.spawnT -= dt;
     while (shower.spawnT <= 0 && shower.left > 0) {   // 一场 size 颗，约每秒 ratePerSec 颗
+      if (meteors.length >= GC.maxOnScreen) { shower.spawnT = 0.4; break; }   // 同屏已满：等一颗飞走再出
       shower.spawnT += rand(0.6, 1.4) / Math.max(0.1, GC.shower.ratePerSec); shower.left--;
       spawnMeteor({ dir: shower.dir, ang: shower.ang + rand(-5, 5), quiet: true, coupon: nextIsCoupon() });
+      spawner.debt(gnow(), isNewbie());   // 流星雨算在当小时总数里：下一颗普通流星顺延一个平均间隔
     }
+    spawner.tick(dt, gnow(), isNewbie(), true);
     if (shower.left <= 0) { shower.on = false; shower.bannerOut = 1.2; scheduleShower(); }
   } else {
     if (shower.bannerOut > 0) shower.bannerOut -= dt;
     if (playTime >= shower.next) startShower();
-    if (modal === null) nextSpawn -= dt;   // 弹窗挡着时不出新流星（以前开局隐私/选角色弹窗时流星白白飞走）
-    if (nextSpawn <= 0) {
-      const nb = GC.newbie && playSec < GC.newbie.minutes * 60;   // 新手期：前 15 分钟每 30–45 秒一颗
-      const iv = nb ? GC.newbie.spawnIntervalSec : GC.spawnIntervalSec, mult = inDailyWindow() ? Math.max(1, GC.dailyWindow.spawnMult || 1) : 1;
-      nextSpawn = rand(iv[0], iv[1]) / mult;
+    // 弹窗挡着时不出新流星；间隔按北京时间时段（高峰 17–23 秒 / 其余 50–70 秒），新手期取较短的；跨时段按新间隔重排
+    if (spawner.tick(dt, gnow(), isNewbie(), modal !== null)) {
+      const mult = inDailyWindow() ? Math.max(1, GC.dailyWindow.spawnMult || 1) : 1;
+      if (mult > 1) spawner.next /= mult;
       if (meteors.length < GC.maxOnScreen) {
         const cp = nextIsCoupon();
         if (!cp && dogDue()) dogLaunch();          // 狗狗到点：这颗普通流星改成从狗狗头顶低空飞过（占用预算，不额外加流星）
         else spawnMeteor({ coupon: cp });
-      }
+      } else spawner.next = 1.5;                   // 同屏已满：1.5 秒后再出，不丢这颗
     }
   }
+  couponChk -= dt;
+  if (couponChk <= 0) { couponChk = 0.5; if (meteors.some(m => m.coupon) && !hasActiveCoupons()) meteors.forEach(demoteCoupon); }   // 飞行中库存用完 / 领满：券流星变普通流星
   for (const m of meteors) {
     m.age += dt; m.x += m.vx * dt; m.y += m.vy * dt;
     m.fin = Math.min(1, m.age / ((GC.meteorStyle && GC.meteorStyle.fadeInSec) || 0.9));   // 开头柔和淡入
@@ -340,6 +354,7 @@ function catchMeteor(m) {
   if (tapTimes.length >= GC.maxTapPerSec) return;   // 防作弊：超过人手速率（默认每秒 8 次）的点击不计数
   tapTimes.push(now);
   m.dead = true; lookAt(m.x);
+  if (m.coupon && !hasActiveCoupons()) demoteCoupon(m);   // 点中那一刻已领满 / 库存没了：按普通流星算
   burst(m.x, m.y, m.coupon);
   total++; bump = 1; save(KEY.total, total); dirtySync = true; onTotalChanged();
   popups.push({ x: m.x, y: m.y, t: 0, txt: '+1', gold: m.coupon });
@@ -348,7 +363,7 @@ function catchMeteor(m) {
     audio.play('chime');
     const pc = playerCtx();
     const local = () => Merchants.pickCoupon(merchantList, pc);
-    const p = (Cloud.isEnabled() && consent()) ? Cloud.drawCoupon(pc).then(r => (r && r.ok && r.coupon) || local()) : Promise.resolve(local());
+    const p = (Cloud.isEnabled() && consent()) ? Cloud.drawCoupon(pc).then(r => r ? ((r.ok && r.coupon) || null) : local()) : Promise.resolve(local());   // 服务端明确拒绝（领满 daily_limit / 无库存）就不发；只有云端没响应时才用本地兜底
     p.then(c => {
       if (!c) return;
       recordBehavior(c, 1);   // 行为推断：点到了这类券
@@ -1912,7 +1927,7 @@ try {
 } catch (e) {}
 
 // 开局先放几颗流星，画面立刻有内容
-nextSpawn = rand(GC.firstSpawnSec[0], GC.firstSpawnSec[1]);   // 第一颗可点流星：进入主场景后 5–10 秒（以前开局 4 颗不计预算且常被弹窗挡住）
+spawner.next = rand(GC.firstSpawnSec[0], GC.firstSpawnSec[1]);   // 第一颗可点流星：进入主场景后 5–10 秒（以前开局 4 颗不计预算且常被弹窗挡住）
 if (consent()) fetchLocation();   // 已同意过的玩家：启动时取一次模糊位置
 startFlow();
 syncScore(true);
@@ -1946,7 +1961,7 @@ try {
     get greet() { return greet; }, get theme() { return theme(); }, get audioTrack() { return audio.track; }, get snowN() { return snow.length; }, checkGift, giftFx,
     get prizes() { return prizes; }, syncPrizes, openPrize: (id) => { modal = 'bag'; prizeDetailId = id; }, consentPrize: () => { prizeConsent = true; }, get prizeConsent() { return prizeConsent; },
     prizeAct: (id, data) => prizeAct(prizes.find(x => x._id === id), data), setWallTab: (i) => { wallTab = i; if (i === 1) loadPosts(); }, get posts() { return postData; }, loadPosts, openComposer, get comp() { return comp; }, submitPost, syncCredits, get credit() { return creditSt; },
-    get playSec() { return playSec; }, get nextSpawn() { return nextSpawn; }, setPlaySec: (v) => { playSec = v; },
+    get playSec() { return playSec; }, get nextSpawn() { return spawner.next; }, get rate() { return { iv: spawner.iv || GameCfg.intervalAt(GC, gnow(), isNewbie()), key: GameCfg.rateKey(GC, gnow(), isNewbie()), perHour: GameCfg.perHourAt(GC, gnow(), isNewbie()) }; }, setNow: (ms) => { clockOffset = ms == null ? 0 : ms - Date.now(); }, get couponInfo() { return { today: couponsToday(), active: hasActiveCoupons(), since: sinceCoupon }; }, drainStock: () => { merchantList.forEach(m => (m.coupons || []).forEach(c => { c.stock = 0; })); }, setBag: (list) => { bag = list; save(KEY.bag, bag); }, get spawnerState() { return { next: spawner.next, since: spawner.since, key: spawner.key }; }, setPlaySec: (v) => { playSec = v; },
     setHour: (h, dow) => { Merchants.setDebugTime(h == null ? null : { hour: h, dow: dow == null ? 3 : dow }); }, get timeNow() { return Merchants.bjTime(); },
     openPrivacy: () => openModal('privacy'), startFlow, consent, get ctx() { return playerCtx(); }, get locState() { return locState; }, get behavior() { return behavior; },
     agree: () => { privacy = { agreed: true, v: config.PRIVACY_VERSION, at: Date.now() }; save(KEY2.privacy, privacy); },

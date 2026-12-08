@@ -45,21 +45,23 @@ table{border-collapse:collapse;width:100%}td{padding:4px 6px 4px 0}input,select{
   await load('cloud-mock.js'); await load('cloud-mock2.js');
   const call = window.makeH5CloudMock(WL, 'me');
   const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const FIELDS = [['spawnIntervalSec.0', '普通流星间隔 最短(秒)'], ['spawnIntervalSec.1', '普通流星间隔 最长(秒)'], ['firstSpawnSec.0', '进入后首颗流星 最早(秒)'], ['firstSpawnSec.1', '进入后首颗流星 最晚(秒)'], ['newbie.minutes', '新手期(分钟)'], ['newbie.spawnIntervalSec.0', '新手期间隔 最短(秒)'], ['newbie.spawnIntervalSec.1', '新手期间隔 最长(秒)'],
-    ['meteorStyle.scale', '可点流星大小倍数'], ['meteorStyle.crossSec.0', '划过屏幕 最短(秒)'], ['meteorStyle.crossSec.1', '划过屏幕 最长(秒)'], ['meteorStyle.hitRadius', '点击判定半径(像素)'], ['maxOnScreen', '同屏最多流星'], ['couponRatio', '券流星比例'],
+  const FIELDS = [['meteorRate.min', '非高峰流星间隔 最短(秒)'], ['meteorRate.max', '非高峰流星间隔 最长(秒)'], ['firstSpawnSec.0', '进入后首颗流星 最早(秒)'], ['firstSpawnSec.1', '进入后首颗流星 最晚(秒)'], ['newbie.minutes', '新手期(分钟)'], ['newbie.spawnIntervalSec.0', '新手期间隔 最短(秒)'], ['newbie.spawnIntervalSec.1', '新手期间隔 最长(秒)'],
+    ['meteorStyle.scale', '可点流星大小倍数'], ['meteorStyle.crossSec.0', '划过屏幕 最短(秒)'], ['meteorStyle.crossSec.1', '划过屏幕 最长(秒)'], ['meteorStyle.hitRadius', '点击判定半径(像素)'], ['maxOnScreen', '同屏最多流星'], ['couponRatio', '券流星比例'], ['couponPity', '券保底：连续多少颗没出券后必出'], ['couponDailyCap', '每人每天最多领券(张)'],
     ['shower.size', '每日 20 点流星雨颗数'], ['dogIntervalSec.0', '狗狗接流星 最短(秒)'], ['dogIntervalSec.1', '狗狗接流星 最长(秒)'], ['decorPerMin', '装饰小流星 每分钟'], ['maxTapPerSec', '每秒最多计数点击'], ['draw.day', '每月开奖日（1–28）'], ['draw.hour', '开奖时间（北京时间，点）'],
     ['postReward.amount', '发帖奖励(颗)'], ['postReward.dailyCap', '发帖奖励每天上限(颗)'], ['popularReward.amount', '本周最受欢迎奖励(颗)'], ['popularReward.minAccountDays', '有效点赞：账号满(天)'], ['popularReward.cooldownWeeks', '最受欢迎 同一人间隔(周)'], ['bgmVolume', '背景音乐音量(0–1)'], ['greetSec', '问候气泡显示(秒)']];
   const get = (o, p) => p.split('.').reduce((a, k) => a && a[k], o), set = (o, p, v) => { const ks = p.split('.'); let a = o; ks.slice(0, -1).forEach(k => { a[k] = Array.isArray(a[k]) ? a[k].slice() : Object.assign({}, a[k]); a = a[k]; }); a[ks[ks.length - 1]] = v; };
   const saveCfg = o => localStorage.setItem('h5_cloud_game_config', JSON.stringify(o));
   function renderCfg() {
     const c = window.__GameCfgMerged();
-    document.getElementById('cfg').innerHTML = FIELDS.map(f => `<tr><td>${f[1]}</td><td><input inputmode="decimal" data-p="${f[0]}" value="${+(+get(c, f[0])).toFixed(4)}"></td></tr>`).join('');
-    const ph = G.perHour(c); document.getElementById('drawTxt').textContent = '每月 ' + c.draw.day + ' 日 ' + c.draw.hour + ':00（北京时间）';
-    document.getElementById('est').textContent = `约 ${Math.round(ph)} 颗/小时（不含流星雨）→ ${WL.MILESTONES.map(m => m + ' 颗约 ' + Math.round(m / ph) + ' 小时').join('，')}；服务端 1 小时最多接受 +${G.growthCap(c, 3600)}（另加单独记账的奖励额度）`;
+    // v1.3.2 高峰时段（北京时间）：每段 开始/结束(HH:MM 文本) + 间隔最短/最长(秒)
+    const PK = ((c.meteorRate || {}).peaks || []).flatMap((p, i) => [['meteorRate.peaks.' + i + '.start', '高峰' + (i + 1) + ' 开始(北京时间)', 1], ['meteorRate.peaks.' + i + '.end', '高峰' + (i + 1) + ' 结束(北京时间)', 1], ['meteorRate.peaks.' + i + '.min', '高峰' + (i + 1) + ' 间隔 最短(秒)'], ['meteorRate.peaks.' + i + '.max', '高峰' + (i + 1) + ' 间隔 最长(秒)']]);
+    document.getElementById('cfg').innerHTML = FIELDS.slice(0, 2).concat(PK, FIELDS.slice(2)).map(f => f[2] ? `<tr><td>${f[1]}</td><td><input data-s="1" data-p="${f[0]}" value="${esc(get(c, f[0]))}"></td></tr>` : `<tr><td>${f[1]}</td><td><input inputmode="decimal" data-p="${f[0]}" value="${+(+get(c, f[0])).toFixed(4)}"></td></tr>`).join('');
+    const ph = G.dailyPerHour(c), pkh = ((c.meteorRate || {}).peaks || [])[0]; document.getElementById('drawTxt').textContent = '每月 ' + c.draw.day + ' 日 ' + c.draw.hour + ':00（北京时间）';
+    document.getElementById('est').textContent = `高峰时段约 ${pkh ? Math.round(3600 / ((pkh.min + pkh.max) / 2)) : '-'} 颗/小时，其余约 ${Math.round(G.perHour(c))} 颗/小时，全天平均约 ${Math.round(ph)} 颗/小时（不含流星雨）→ ${WL.MILESTONES.map(m => m + ' 颗约 ' + Math.round(m / ph) + ' 小时').join('，')}；服务端 1 小时最多接受 +${G.growthCap(c, 3600)}（另加单独记账的奖励额度）`;
     document.querySelectorAll('input[name=mode]').forEach(r => { r.checked = r.value === (c.reviewMode || 'auto'); });
   }
   document.querySelectorAll('input[name=mode]').forEach(r => r.onchange = () => { const o = window.__GameCfgMerged(); o.reviewMode = r.value; saveCfg(o); render(); });
-  document.getElementById('saveCfg').onclick = () => { const o = window.__GameCfgMerged(); document.querySelectorAll('#cfg input').forEach(i => set(o, i.dataset.p, parseFloat(i.value))); saveCfg(o); renderCfg(); alert('已保存'); };
+  document.getElementById('saveCfg').onclick = () => { const o = window.__GameCfgMerged(); document.querySelectorAll('#cfg input').forEach(i => set(o, i.dataset.p, i.dataset.s ? i.value.trim() : parseFloat(i.value))); saveCfg(o); renderCfg(); alert('已保存'); };
   document.getElementById('resetCfg').onclick = () => { localStorage.removeItem('h5_cloud_game_config'); renderCfg(); };
   const big = (attrs) => `<div class="big"><button class="ok" ${attrs} data-a="1">通过</button><button class="no" ${attrs} data-a="0">拒绝</button></div>`;
   const tierOf = t => !t ? '' : t.event ? t.label : '最高 ' + t.cap + ' 元档';
