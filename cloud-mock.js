@@ -9,6 +9,10 @@
  */
 window.makeH5CloudMock = function (WL, ME) {
   const RISKY = ['赌博', '暴力', '色情', '毒品', '诈骗', '代开发票'];
+  const REVIEW = ['人工', '待确认'];   // 演示：含这些词 → 机器检测结果为「疑似」，进人工队列
+  const verdict = t => RISKY.some(w => String(t).indexOf(w) >= 0) ? 'risky' : (REVIEW.some(w => String(t).indexOf(w) >= 0) ? 'review' : 'pass');
+  const mode = () => { try { return ((window.__GameCfgMerged && window.__GameCfgMerged()) || {}).reviewMode || 'auto'; } catch (e) { return 'auto'; } };
+  window.__H5Verdict = verdict; window.__H5ReviewMode = mode;
   const K = 'h5_cloud_wishdb_v4', J = (k, v) => { try { const x = JSON.parse(localStorage.getItem(k)); return x == null ? v : x; } catch (e) { return v; } };
   const CFG = () => Object.assign({ day: 1, hour: 20 }, (J('h5_cloud_game_config', {}) || {}).draw || {});   // 开奖日：每月 day 日 hour 点（北京时间）
   function randInt(n) { const a = new Uint32Array(1); const lim = Math.floor(4294967296 / n) * n; do { crypto.getRandomValues(a); } while (a[0] >= lim); return a[0] % n; }   // 无偏的加密安全随机数
@@ -25,7 +29,7 @@ window.makeH5CloudMock = function (WL, ME) {
   const load = () => { let d = J(K, null); if (!d) { d = seed(); save(d); } return d; }, save = d => localStorage.setItem(K, JSON.stringify(d));
   const pub = w => ({ id: w.id, text: w.text, createdAt: w.createdAt, visibility: w.visibility, wall: w.wall, author: w.author, mine: w.openid === ME });
   const handlers = {
-    checkText: d => ({ ok: !RISKY.some(w => String(d.text || '').indexOf(w) >= 0) }),
+    checkText: d => { const v = verdict(d.text || ''); return { ok: v !== 'risky', suggest: v }; },
     wish(d) {
       const db = load(), total = J('h5_meteor_total', 0), earned = WL.earnedFor(total);
       const a = d.action;
@@ -56,15 +60,17 @@ window.makeH5CloudMock = function (WL, ME) {
       }
       if (a === 'add') {
         const v = WL.validate(d.text, []); if (v.err) return { ok: false, reason: 'length' };
-        if (RISKY.some(w => v.text.indexOf(w) >= 0)) return { ok: false, reason: 'risky' };
+        const vd = verdict(v.text); if (vd === 'risky') return { ok: false, reason: 'risky' };
         const dup = db.wishes.find(w => w.clientId && w.clientId === d.clientId); if (dup) return { ok: true, id: dup.id, dup: true };
         if (earned - db.used <= 0) return { ok: false, reason: 'no_chance', earned, used: db.used };
         const pf = J('h5_meteor_profile', {}) || {}, dg = J('h5_meteor_dog', {}) || {};
         const tier = WL.nextWishTier(db.used), w = WL.makeWish(v.text, Date.now(), 'c' + Date.now().toString(36), !!d.isPublic, tier);
         w.openid = ME; w.clientId = d.clientId; w.author = { name: pf.name || '神秘玩家', avatar: pf.avatar || 0, dogName: dg.name || '', dogBreed: dg.breed || 'shiba' };
+        if (w.wall && vd === 'pass' && mode() === 'auto') { w.wall.status = 'approved'; w.wall.reviewedAt = Date.now(); w.wall.auto = true; }   // 审核策略：机器检测通过 → 自动发布
+        if (w.wall && vd === 'review') w.wall.queue = 'manual';
         db.used++; db.wishes.push(w); save(db);
         if (w.wall && localStorage.getItem('h5_auto_approve') === '1') setTimeout(() => { const x = load(), y = x.wishes.find(q => q.id === w.id); if (y) { y.wall.status = 'approved'; y.wall.reviewedAt = Date.now(); y.wall.demoAuto = true; save(x); } }, 1500);
-        return { ok: true, id: w.id, createdAt: w.createdAt, tier, status: w.wall ? 'pending' : 'private', earned, used: db.used };
+        return { ok: true, id: w.id, createdAt: w.createdAt, tier, status: w.wall ? w.wall.status : 'private', earned, used: db.used };
       }
       return { ok: false, reason: 'bad_action' };
     },
@@ -83,7 +89,7 @@ window.makeH5CloudMock = function (WL, ME) {
         if (old.length && !d.rerunDemo) return { ok: true, records: old, already: true };
         const recent = {}; db.records.filter(r => r.period !== per.key && r.winner).forEach(r => { recent[r.winner.openid] = r.createdAt; });
         const flagged = J('h5_cloud_flags', {});
-        const out = WL.pickPools(db.wishes, per, randInt, { flagged, recentWinners: recent, algorithm: 'crypto.getRandomValues（H5 演示）' });
+        const out = WL.pickPools(db.wishes, per, randInt, { flagged, recentWinners: recent, overdue: d.overdue || {}, algorithm: 'crypto.getRandomValues（H5 演示）' });
         db.records = db.records.filter(x => x.period !== per.key).concat(out); save(db); return { ok: true, records: out };
       }
       return { ok: false };

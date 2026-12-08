@@ -8,7 +8,7 @@
   const IS_PHONE = Math.min(window.innerWidth, window.innerHeight) <= 600;
   const wrapEl = document.getElementById('wrap');
   if (IS_PHONE) { wrapEl.classList.add('full'); }
-  const FILES = ['game.js', 'scene.js', 'merchants.js', 'categories.js', 'wish.js', 'gameconfig.js', 'land.js', 'dogs/meta.js', 'audio.js', 'cloud.js', 'config.js', 'libs/qrcode.js', 'openDataContext/index.js'];
+  const FILES = ['game.js', 'scene.js', 'merchants.js', 'categories.js', 'wish.js', 'gameconfig.js', 'festive.js', 'land.js', 'dogs/meta.js', 'audio.js', 'cloud.js', 'config.js', 'libs/qrcode.js', 'openDataContext/index.js'];
   const src = {};
   await Promise.all(FILES.map(async f => { src[f] = await (await fetch(ROOT + f + '?v=' + Date.now())).text(); }));
 
@@ -187,7 +187,19 @@
     createImage: () => mkImage(''),
     showKeyboard, hideKeyboard,
     onKeyboardInput: f => kbCbs.input.push(f), onKeyboardConfirm: f => kbCbs.confirm.push(f), onKeyboardComplete: f => kbCbs.complete.push(f),
-    createInnerAudioContext, setInnerAudioOption() {}
+    createInnerAudioContext, setInnerAudioOption() {}, onAudioInterruptionBegin() {}, onAudioInterruptionEnd() {},
+    chooseMedia(o) {   // H5：用文件选择框代替 wx.chooseMedia；图片缩小后转成 dataURL
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = (o.count || 1) > 1; inp.style.display = 'none'; document.body.appendChild(inp);
+      inp.onchange = async () => {
+        const files = Array.from(inp.files || []).slice(0, o.count || 1); inp.remove();
+        if (!files.length) { o.fail && o.fail({ errMsg: 'cancel' }); return; }
+        const out = await Promise.all(files.map(f => new Promise(res => { const fr = new FileReader(); fr.onload = () => { const im = new Image(); im.onload = () => {
+          const k = Math.min(1, 480 / Math.max(im.width, im.height)), cv = document.createElement('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k);
+          cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); res({ tempFilePath: cv.toDataURL('image/jpeg', 0.8), size: f.size, fileType: 'image', name: f.name }); }; im.src = fr.result; }; fr.readAsDataURL(f); })));
+        o.success && o.success({ tempFiles: out, type: 'image' });
+      };
+      inp.click();
+    },
   };
   window.wx = mainWx;
   // 仅在宽度变化（旋转/窗口缩放）时重载；手机地址栏收起造成的高度变化忽略，避免反复重载
@@ -199,10 +211,10 @@
   (function () {
     const box = document.createElement('div'); box.id = 'dbgTime';
     box.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:99999;font:12px sans-serif;display:none;background:rgba(0,0,0,.65);color:#fff;padding:4px 6px;border-radius:8px';
-    const opts = [['实际时间', ''], ['早上 08:00（周三）', '8,3'], ['中午 12:00（周三）', '12,3'], ['下午 15:00（周三）', '15,3'], ['晚上 18:00（周三）', '18,3'], ['晚上 20:30（周三）', '20.5,3'], ['夜宵 23:00（周五）', '23,5'], ['凌晨 01:00（周六）', '1,6'], ['周六 15:00', '15,6'], ['周六 20:00', '20,6']];
+    const opts = [['实际时间', ''], ['圣诞节 12/25 20:00', 'D2026-12-25-20'], ['平安夜 12/24 21:00', 'D2026-12-24-21'], ['圣诞主题 12/22 08:00', 'D2026-12-22-8'], ['春节 2027/2/6 10:00', 'D2027-02-06-10'], ['中秋 2027/9/15 20:00', 'D2027-09-15-20'], ['深夜 23:30', 'D2026-12-09-23.5'], ['早上 08:00（周三）', '8,3'], ['中午 12:00（周三）', '12,3'], ['下午 15:00（周三）', '15,3'], ['晚上 18:00（周三）', '18,3'], ['晚上 20:30（周三）', '20.5,3'], ['夜宵 23:00（周五）', '23,5'], ['凌晨 01:00（周六）', '1,6'], ['周六 15:00', '15,6'], ['周六 20:00', '20,6']];
     box.innerHTML = '🕒 <select style="font-size:12px">' + opts.map(o => '<option value="' + o[1] + '">' + o[0] + '</option>').join('') + '</select>';
     document.body.appendChild(box);
-    box.querySelector('select').onchange = e => { const v = e.target.value; const g = window.__meteorGame; if (!g) return; if (!v) g.setHour(null); else { const [h, d] = v.split(',').map(Number); g.setHour(h, d); } };
+    box.querySelector('select').onchange = e => { const v = e.target.value; const g = window.__meteorGame; if (!g) return; if (!v) { g.setHour(null); g.setDate(null); } else if (v[0] === 'D') { const [y, mo, d, h] = v.slice(1).split('-').map(Number); g.setDate({ y, mo, d, h }); } else { const [h, d] = v.split(',').map(Number); g.setDate(null); g.setHour(h, d); } };
     if (/[?&]debug/.test(location.search)) box.style.display = 'block';
     let taps = 0, tt; const hot = document.createElement('div'); hot.style.cssText = 'position:fixed;left:0;bottom:0;width:24px;height:24px;z-index:99998';
     hot.addEventListener('click', () => { taps++; clearTimeout(tt); tt = setTimeout(() => taps = 0, 1500); if (taps >= 5) { box.style.display = 'block'; taps = 0; } }); document.body.appendChild(hot);

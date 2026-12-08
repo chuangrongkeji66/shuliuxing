@@ -1,66 +1,109 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>数流星 · 运营后台（H5 演示）</title>
 <style>
-body{margin:0;font:14px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#0b1430;color:#e8eeff}
-header{padding:14px 16px;background:#13214a;border-bottom:1px solid #2a3c75}h1{font-size:17px;margin:0}small{color:#9fb0dd}
-section{padding:10px 16px}h2{font-size:15px;margin:10px 0}
-.card{background:#16255a;border:1px solid #2c4287;border-radius:10px;padding:10px 12px;margin:8px 0}
-.meta{color:#9fb0dd;font-size:12px}.txt{font-size:15px;margin:4px 0}
-button{border:0;border-radius:14px;padding:6px 14px;margin:4px 6px 0 0;font-size:13px;cursor:pointer}
-.ok{background:#ffc94d;color:#3a2600}.no{background:#3a4a80;color:#fff}.run{background:#7fe0b0;color:#06301e}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#0b1430;color:#e8eeff;max-width:720px;margin:0 auto}
+header{padding:14px 16px;background:#13214a;border-bottom:1px solid #2a3c75}h1{font-size:18px;margin:0}small{color:#9fb0dd;font-size:12px}
+nav{display:flex;gap:6px;overflow-x:auto;padding:8px 12px;background:#101c42;position:sticky;top:0;z-index:4}nav a{flex:0 0 auto;color:#cfe0ff;text-decoration:none;background:#1b2b62;border-radius:16px;padding:6px 12px;font-size:13px}
+nav a b{background:#ff6b6b;color:#fff;border-radius:9px;padding:0 6px;margin-left:4px;font-size:11px}
+section{padding:10px 14px;scroll-margin-top:48px}
+.demo{width:31%;aspect-ratio:1;border-radius:8px;background:linear-gradient(135deg,#1d2f6b,#0b1430);display:flex;align-items:center;justify-content:center;color:#cfe0ff;font-size:12px}h2{font-size:16px;margin:12px 0 6px}
+.card{background:#16255a;border:1px solid #2c4287;border-radius:12px;padding:12px;margin:10px 0}
+.meta{color:#9fb0dd;font-size:12.5px}.txt{font-size:16px;margin:6px 0}
+button{border:0;border-radius:12px;padding:8px 14px;margin:4px 6px 0 0;font-size:14px;cursor:pointer}
+.big{display:flex;gap:10px;margin-top:10px}.big button{flex:1;height:52px;font-size:18px;font-weight:700;border-radius:14px;margin:0}
+.ok{background:#ffc94d;color:#3a2600}.no{background:#e0566a;color:#fff}.gray{background:#3a4a80;color:#fff}.run{background:#7fe0b0;color:#06301e}
 .win{border-color:#ffc94d;background:#2a2a52}
-table{border-collapse:collapse}td{padding:3px 8px 3px 0}input{width:90px;background:#0d1838;color:#fff;border:1px solid #2c4287;border-radius:6px;padding:3px 6px}
+.photos{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.photos img{width:31%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:#0d1838}
+table{border-collapse:collapse;width:100%}td{padding:4px 6px 4px 0}input,select{width:100%;max-width:120px;background:#0d1838;color:#fff;border:1px solid #2c4287;border-radius:8px;padding:6px 8px;font-size:14px}
+#notice{display:none;margin:10px 14px;padding:12px;border-radius:14px;background:#fff;color:#222;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+#notice .h{font-size:12px;color:#888}#notice .t{font-weight:700;margin:4px 0}
+.mode{display:flex;gap:8px}.mode label{flex:1;background:#16255a;border:1px solid #2c4287;border-radius:12px;padding:10px;text-align:center}.mode input{width:auto}
 </style></head><body>
-<header><h1>数流星 · 运营后台（H5 演示）</h1><small>正式版对应云函数：wishAdmin（内容审核 / 异常账号）、luckyPick（每月开奖日定时随机挑选，后台只能补跑，不能指定人选）、game_config 文档（流星频率）。本页数据保存在本机浏览器，和同一浏览器里的 H5 试玩共享。</small></header>
-<section><h2>远程参数（game_config）</h2><div class="meta">保存后，游戏每 10 分钟拉取一次（H5 里刷新页面立即生效）。服务端用同一份参数校验计数增长。</div>
-<table id="cfg"></table><button class="ok" id="saveCfg">保存参数</button><button class="no" id="resetCfg">恢复默认</button> <span class="meta" id="est"></span></section>
-<section><label><input type="checkbox" id="auto" style="width:auto"> 演示：玩家公开的愿望 1.5 秒后自动通过审核</label></section>
-<section><h2>待审核 / 被举报下墙</h2><div id="pending"></div></section>
-<section><h2>异常账号</h2><div id="flags"></div></section>
-<section><h2>每月随机挑选幸运儿（一档一个奖池）</h2><div class="meta">999 / 3999 / 6999 / 9999 颗 → 20 / 150 / 300 / 450 元 4 个奖池，<span id="drawTxt">每月 1 日 20:00（北京时间）</span>开奖，每池每月 1 位，每月成本上限 920 元。9999 颗之后暂不再给许愿机会。参与条目：本期（上次开奖至本次开奖）已通过审核的公开愿望，每位玩家每池 1 条；排除异常账号和 30 天内已当选的玩家（同一人不会同时中两个池）；用加密安全随机数挑选并留档。后台不能指定人选。</div><div id="latest"></div><button class="run" id="run">补跑本月 4 个奖池（演示）</button></section>
+<header><h1>数流星 · 运营后台（H5 演示）</h1><small>正式版对应云函数：wishAdmin（愿望/互动墙/晒单审核、异常账号）、luckyPick（每月开奖 + 节日奖池，后台不能指定人选）、post（互动墙、每周最受欢迎结算）、notifyAdmin（订阅消息审核提醒）、game_config（远程参数）。本页数据存在本机浏览器，和同一浏览器里的 H5 试玩共享。</small></header>
+<nav id="nav"><a href="#s-mode">审核策略</a><a href="#s-wish">愿望</a><a href="#s-post">互动墙</a><a href="#s-photo">晒单</a><a href="#s-pub">已发布</a><a href="#s-pop">最受欢迎</a><a href="#s-pick">开奖</a><a href="#s-flag">异常账号</a><a href="#s-cfg">参数</a></nav>
+<div id="notice"><div class="h">微信 · 服务通知（订阅消息演示）</div><div class="t">数流星：有内容待人工审核</div><div id="noticeBody"></div><div class="h">最多每 30 分钟提醒一次 · 正式版由云函数 notifyAdmin 发送</div></div>
+<section id="s-mode"><h2>审核策略</h2><div class="meta">自动：安全检测「通过」的愿望 / 帖子 / 晒单立即发布（发帖 +10 立即到账）；「疑似」进人工队列；「违规」自动拒绝并温和提示；被举报 3 次退回人工队列。人工：全部进人工队列。管理员随时可移除已发布内容（互动墙会收回 +10）。<br>演示：文字含「人工」「待确认」或照片文件名含 review = 疑似；含 risky = 违规。</div>
+<div class="mode"><label><input type="radio" name="mode" value="auto"> 自动（推荐）</label><label><input type="radio" name="mode" value="manual"> 全部人工</label></div></section>
+<section id="s-wish"><h2>愿望待审核 / 被举报下墙</h2><div id="pending"></div></section>
+<section id="s-post"><h2>互动墙审核</h2><div id="posts"></div></section>
+<section id="s-photo"><h2>晒单审核（心愿兑现）</h2><div class="meta">通过后在许愿墙「心愿兑现」区展示，只显示昵称、档位和照片；玩家可随时撤回展示。</div><div id="photos"></div></section>
+<section id="s-pub"><h2>已发布的互动墙帖子（可移除）</h2><div id="pub"></div></section>
+<section id="s-pop"><h2>本周最受欢迎</h2><div class="meta">周一 0:00（北京时间）结算上一周：点赞最多的已通过帖子（同票取最早发布），作者 +100 颗流星（服务端记账、背包通知）。只计注册满 3 天且有真实游戏时长、未被标记账号的赞；同一玩家 4 周内最多一次。</div><div id="pop"></div><button class="run" id="weekClose">结算上周最受欢迎（演示：按本周数据立即结算）</button></section>
+<section id="s-pick"><h2>每月随机挑选幸运儿（一档一个奖池）</h2><div class="meta">999 / 3999 / 6999 / 9999 颗 → 20 / 150 / 300 / 450 元 4 个奖池，<span id="drawTxt">每月 1 日 20:00（北京时间）</span>开奖，每池每月 1 位，月成本上限 920 元。9999 之后每多 3000 颗再得一次 450 元档机会，进同一个 450 元奖池。排除异常账号、30 天内已当选、晒单逾期的玩家；加密安全随机数挑选并留档。另有「圣诞心愿」单独奖池：12/25 当天每人 1 次免费许愿，12/26 20:00 后挑 1 位（奖品待定）。后台不能指定人选。</div><div id="latest"></div><button class="run" id="run">补跑本月 4 个奖池（演示）</button><button class="run" id="runXmas">补跑圣诞心愿（演示）</button></section>
+<section id="s-flag"><h2>异常账号</h2><div id="flags"></div></section>
+<section id="s-cfg"><h2>远程参数（game_config）</h2><div class="meta">保存后，游戏每 10 分钟拉取一次（H5 里刷新页面立即生效）。服务端用同一份参数校验计数增长。</div>
+<table id="cfg"></table><button class="ok" id="saveCfg">保存参数</button><button class="gray" id="resetCfg">恢复默认</button><div class="meta" id="est"></div></section>
 <script>
 (async function () {
   const ROOT = /\/preview\/[^/]*$/.test(location.pathname) ? '../' : './';
-  const mod = async f => { const m = { exports: {} }; new Function('module', 'exports', await (await fetch(ROOT + f + '?v=' + Date.now())).text())(m, m.exports); return m.exports; };
+  const mod = async f => { const m = { exports: {} }; new Function('module', 'exports', 'require', await (await fetch(ROOT + f + '?v=' + Date.now())).text())(m, m.exports, () => ({})); return m.exports; };
   const WL = await mod('wish.js'), G = await mod('gameconfig.js');
   window.__GameCfgMerged = () => G.merge(G.DEFAULTS, JSON.parse(localStorage.getItem('h5_cloud_game_config') || '{}')); window.__GameCfgCap = G.growthCap;
-  const s = document.createElement('script'); s.src = 'cloud-mock.js'; await new Promise(r => { s.onload = r; document.head.appendChild(s); });
+  const load = src => new Promise(r => { const s = document.createElement('script'); s.src = src; s.onload = r; document.head.appendChild(s); });
+  await load('cloud-mock.js'); await load('cloud-mock2.js');
   const call = window.makeH5CloudMock(WL, 'me');
   const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  // 参数表
-  const FIELDS = [['spawnIntervalSec.0', '普通流星间隔 最短(秒)'], ['spawnIntervalSec.1', '普通流星间隔 最长(秒)'], ['maxOnScreen', '同屏最多流星'], ['couponRatio', '券流星比例'],
-    ['shower.size', '每日 20 点流星雨颗数'], ['shower.ratePerSec', '流星雨每秒颗数'],
-    ['dailyWindow.spawnMult', '20–21 点流星倍率'], ['shower.randomChance', '窗口外流星雨概率'], ['dailyWindow.couponRatio', '20–21 点券流星比例'], ['dogIntervalSec.0', '狗狗接流星 最短(秒，占预算)'], ['dogIntervalSec.1', '狗狗接流星 最长(秒)'], ['decorPerMin', '装饰小流星 每分钟'], ['maxTapPerSec', '每秒最多计数点击'], ['draw.day', '每月开奖日（1–28 日）'], ['draw.hour', '开奖时间（北京时间，点）']];
-  const get = (o, p) => p.split('.').reduce((a, k) => a && a[k], o), set = (o, p, v) => { const ks = p.split('.'); let a = o; ks.slice(0, -1).forEach(k => { a[k] = Array.isArray(a[k]) ? a[k].slice() : Object.assign(Array.isArray(a[k]) ? [] : {}, a[k]); a = a[k]; }); a[ks[ks.length - 1]] = v; };
+  const FIELDS = [['spawnIntervalSec.0', '普通流星间隔 最短(秒)'], ['spawnIntervalSec.1', '普通流星间隔 最长(秒)'], ['firstSpawnSec.0', '进入后首颗流星 最早(秒)'], ['firstSpawnSec.1', '进入后首颗流星 最晚(秒)'], ['newbie.minutes', '新手期(分钟)'], ['newbie.spawnIntervalSec.0', '新手期间隔 最短(秒)'], ['newbie.spawnIntervalSec.1', '新手期间隔 最长(秒)'],
+    ['meteorStyle.scale', '可点流星大小倍数'], ['meteorStyle.crossSec.0', '划过屏幕 最短(秒)'], ['meteorStyle.crossSec.1', '划过屏幕 最长(秒)'], ['meteorStyle.hitRadius', '点击判定半径(像素)'], ['maxOnScreen', '同屏最多流星'], ['couponRatio', '券流星比例'],
+    ['shower.size', '每日 20 点流星雨颗数'], ['dogIntervalSec.0', '狗狗接流星 最短(秒)'], ['dogIntervalSec.1', '狗狗接流星 最长(秒)'], ['decorPerMin', '装饰小流星 每分钟'], ['maxTapPerSec', '每秒最多计数点击'], ['draw.day', '每月开奖日（1–28）'], ['draw.hour', '开奖时间（北京时间，点）'],
+    ['postReward.amount', '发帖奖励(颗)'], ['postReward.dailyCap', '发帖奖励每天上限(颗)'], ['popularReward.amount', '本周最受欢迎奖励(颗)'], ['popularReward.minAccountDays', '有效点赞：账号满(天)'], ['popularReward.cooldownWeeks', '最受欢迎 同一人间隔(周)'], ['bgmVolume', '背景音乐音量(0–1)'], ['greetSec', '问候气泡显示(秒)']];
+  const get = (o, p) => p.split('.').reduce((a, k) => a && a[k], o), set = (o, p, v) => { const ks = p.split('.'); let a = o; ks.slice(0, -1).forEach(k => { a[k] = Array.isArray(a[k]) ? a[k].slice() : Object.assign({}, a[k]); a = a[k]; }); a[ks[ks.length - 1]] = v; };
+  const saveCfg = o => localStorage.setItem('h5_cloud_game_config', JSON.stringify(o));
   function renderCfg() {
     const c = window.__GameCfgMerged();
-    document.getElementById('cfg').innerHTML = FIELDS.map(f => `<tr><td>${f[1]}</td><td><input data-p="${f[0]}" value="${+(+get(c, f[0])).toFixed(4)}"></td></tr>`).join('');
+    document.getElementById('cfg').innerHTML = FIELDS.map(f => `<tr><td>${f[1]}</td><td><input inputmode="decimal" data-p="${f[0]}" value="${+(+get(c, f[0])).toFixed(4)}"></td></tr>`).join('');
     const ph = G.perHour(c); document.getElementById('drawTxt').textContent = '每月 ' + c.draw.day + ' 日 ' + c.draw.hour + ':00（北京时间）';
-    document.getElementById('est').textContent = `约 ${Math.round(ph)} 颗/小时（不含流星雨）→ ${WL.MILESTONES.map(m => m + ' 颗约 ' + Math.round(m / ph) + ' 小时').join('，')}；服务端 1 小时最多接受 +${G.growthCap(c, 3600)}`;
+    document.getElementById('est').textContent = `约 ${Math.round(ph)} 颗/小时（不含流星雨）→ ${WL.MILESTONES.map(m => m + ' 颗约 ' + Math.round(m / ph) + ' 小时').join('，')}；服务端 1 小时最多接受 +${G.growthCap(c, 3600)}（另加单独记账的奖励额度）`;
+    document.querySelectorAll('input[name=mode]').forEach(r => { r.checked = r.value === (c.reviewMode || 'auto'); });
   }
-  document.getElementById('saveCfg').onclick = () => {
-    const c = window.__GameCfgMerged(), o = JSON.parse(JSON.stringify(c));
-    document.querySelectorAll('#cfg input').forEach(i => set(o, i.dataset.p, parseFloat(i.value)));
-    localStorage.setItem('h5_cloud_game_config', JSON.stringify(o)); renderCfg(); alert('已保存');
-  };
+  document.querySelectorAll('input[name=mode]').forEach(r => r.onchange = () => { const o = window.__GameCfgMerged(); o.reviewMode = r.value; saveCfg(o); render(); });
+  document.getElementById('saveCfg').onclick = () => { const o = window.__GameCfgMerged(); document.querySelectorAll('#cfg input').forEach(i => set(o, i.dataset.p, parseFloat(i.value))); saveCfg(o); renderCfg(); alert('已保存'); };
   document.getElementById('resetCfg').onclick = () => { localStorage.removeItem('h5_cloud_game_config'); renderCfg(); };
-  const auto = document.getElementById('auto'); auto.checked = localStorage.getItem('h5_auto_approve') === '1';
-  auto.onchange = () => localStorage.setItem('h5_auto_approve', auto.checked ? '1' : '0');
+  const big = (attrs) => `<div class="big"><button class="ok" ${attrs} data-a="1">通过</button><button class="no" ${attrs} data-a="0">拒绝</button></div>`;
+  const tierOf = t => !t ? '' : t.event ? t.label : '最高 ' + t.cap + ' 元档';
+  const photosHtml = ps => `<div class="photos">${(ps || []).map(u => { const src = typeof u === 'string' ? u : u.url; return /^demo:/.test(src) ? '<div class="demo">示例照片</div>' : `<img src="${esc(src)}">`; }).join('')}</div>`;
+  function notice(n, parts) {   // 订阅消息演示：有人工队列时提醒，最多每 30 分钟 1 次（本页刷新时按同样的节流规则显示）
+    const el = document.getElementById('notice'); if (!n) { el.style.display = 'none'; return; }
+    const last = +localStorage.getItem('h5_admin_notice_at') || 0, now = Date.now();
+    if (now - last >= 30 * 60e3) { localStorage.setItem('h5_admin_notice_at', now); localStorage.setItem('h5_admin_notice_n', n); }
+    el.style.display = 'block';
+    document.getElementById('noticeBody').innerHTML = `待审核数量：<b>${+localStorage.getItem('h5_admin_notice_n') || n}</b> 条（当前 ${n} 条：${parts}）<br>提醒时间：${WL.fmtDate(+localStorage.getItem('h5_admin_notice_at'))}`;
+  }
   async function render() {
     renderCfg();
     const p = await call('wishAdmin', { action: 'pending' });
-    document.getElementById('pending').innerHTML = p.wishes.length ? p.wishes.map(w => `<div class="card"><div class="meta">${esc(w.author.name)} 和 ${esc(w.author.dogName)} · ${WL.fmtDate(w.createdAt)} · ${w.tier ? '档位 最高' + w.tier.cap + '元' : ''} · ${w.wall.status === 'hidden' ? '被举报 ' + w.wall.reports + ' 次，已下墙' : '待审核'}</div><div class="txt">${esc(w.text)}</div><button class="ok" data-a="1" data-id="${w.id}">通过</button><button class="no" data-a="0" data-id="${w.id}">不通过</button></div>`).join('') : '<div class="meta">暂无</div>';
+    document.getElementById('pending').innerHTML = p.wishes.length ? p.wishes.map(w => `<div class="card"><div class="meta">${esc(w.author.name)} 和 ${esc(w.author.dogName)} · ${WL.fmtDate(w.createdAt)} · ${tierOf(w.tier)} · ${w.wall.status === 'hidden' ? '被举报 ' + w.wall.reports + ' 次，已下墙' : '待人工审核'}</div><div class="txt">${esc(w.text)}</div>${big(`data-wish="${w.id}"`)}</div>`).join('') : '<div class="meta">暂无</div>';
+    const ps = (await call('postAdmin', { action: 'pending' })).posts || [];
+    document.getElementById('posts').innerHTML = ps.length ? ps.map(x => `<div class="card"><div class="meta">${esc(x.author.name)} · ${WL.fmtDate(x.createdAt)} · ${x.status === 'hidden' ? '被举报 ' + x.reports + ' 次，已下墙' : '待人工审核'} · ❤ ${x.likes}</div>${photosHtml(x.photos)}<div class="txt">${esc(x.caption || '（无说明）')}</div>${big(`data-post="${x.id}"`)}</div>`).join('') : '<div class="meta">暂无</div>';
+    const ph = (await call('photoAdmin', { action: 'pending' })).prizes || [];
+    document.getElementById('photos').innerHTML = ph.length ? ph.map(z => `<div class="card"><div class="meta">${esc(z.name)} · ${esc(z.tierLabel || '')} · 核销 ${z.redeemedAt ? WL.fmtDate(z.redeemedAt) : '-'} · 已确认核销须知 ${z.consentAt ? WL.fmtDate(z.consentAt) : '-'}</div>${photosHtml(z.photos)}<div class="txt">${esc(z.wishText || '')}</div>${big(`data-photo="${z._id}"`)}</div>`).join('') : '<div class="meta">暂无</div>';
+    const pub = (await call('postAdmin', { action: 'published' })).posts || [];
+    document.getElementById('pub').innerHTML = pub.length ? pub.slice(0, 20).map(x => `<div class="card"><div class="meta">${esc(x.author.name)} · ${WL.fmtDate(x.createdAt)} · ❤ ${x.likes} · 举报 ${x.reports || 0}</div>${photosHtml(x.photos)}<div class="txt">${esc(x.caption || '（无说明）')}</div><div class="big"><button class="no" data-remove="${x.id}">移除（违规，收回 +10）</button></div></div>`).join('') : '<div class="meta">暂无</div>';
+    const pl = await call('post', { action: 'list' }), pop = pl.popular;
+    const wk = JSON.parse(localStorage.getItem('h5_cloud_posts_v1') || '{}').weekly || [], nameOf = o => { const d = JSON.parse(localStorage.getItem('h5_cloud_posts_v1') || '{}'); const q = (d.posts || []).find(x => x.openid === o); return q ? q.author.name : o; }, amt = window.__GameCfgMerged().popularReward.amount;
+    document.getElementById('pop').innerHTML = (pop ? `<div class="card win"><div class="meta">本周目前第一 · ❤ ${pop.likes}（有效赞）</div>${photosHtml(pop.photos)}<div class="txt">${esc(pop.author.name)}：${esc(pop.caption || '')}</div></div>` : '<div class="meta">本周还没有帖子</div>') +
+      wk.slice(-3).reverse().map(r => `<div class="card"><div class="meta">已结算 ${esc(r.key || '')} · ${r.winner ? '获奖：' + esc(nameOf(r.winner)) + ' +' + amt + ' 颗（有效赞 ' + r.likes + '）' : (r.postId ? '第一名 4 周内已获奖，本周不重复发放' : '本周无人获奖')}</div></div>`).join('');
     const fl = JSON.parse(localStorage.getItem('h5_cloud_flags') || '{}');
     document.getElementById('flags').innerHTML = Object.keys(fl).length ? Object.keys(fl).map(k => `<div class="card"><div class="txt">${esc(k)}</div><div class="meta">计数增长超过允许速率 · ${WL.fmtDate(fl[k])}</div><button class="ok" data-unflag="${esc(k)}">复核正常，解除标记</button></div>`).join('') : '<div class="meta">暂无</div>';
     const rs = (await call('luckyPick', { action: 'latest' })).records || [];
-    document.getElementById('latest').innerHTML = rs.length ? rs.map(r => `<div class="card win"><div class="meta">${esc(r.poolName || r.pool)} · 期次 ${r.period} · ${WL.fmtDate(r.createdAt)} · 随机（${esc(r.algorithm)}）· 参与 ${r.entries} 位 · 随机下标 ${r.pickIndex == null ? '-' : r.pickIndex}</div>${r.winner ? `<div class="txt">幸运儿：${esc(r.winner.name)} —— ${esc(r.winner.text)}</div><div class="meta">奖品：${esc(r.prize)}</div>` : '<div class="txt">本期这个奖池没有符合条件的愿望</div>'}</div>`).join('') : '<div class="meta">还没有记录</div>';
+    document.getElementById('latest').innerHTML = rs.length ? rs.map(r => `<div class="card win"><div class="meta">${esc(r.poolName || r.pool)} · 期次 ${r.period} · ${WL.fmtDate(r.createdAt)} · ${esc(r.algorithm)} · 参与 ${r.entries} 位 · 随机下标 ${r.pickIndex == null ? '-' : r.pickIndex}</div>${r.winner ? `<div class="txt">幸运儿：${esc(r.winner.name)} —— ${esc(r.winner.text)}</div><div class="meta">奖品：${esc(r.prize)}（已自动放进幸运儿背包）</div>` : '<div class="txt">本期这个奖池没有符合条件的愿望</div>'}</div>`).join('') : '<div class="meta">还没有记录</div>';
+    const n = p.wishes.length + ps.length + ph.length;
+    notice(n, `愿望 ${p.wishes.length} · 帖子 ${ps.length} · 晒单 ${ph.length}`);
+    const navA = document.querySelectorAll('#nav a'); [[1, p.wishes.length], [2, ps.length], [3, ph.length]].forEach(([i, c]) => { navA[i].innerHTML = navA[i].textContent.replace(/\d+$/, '') + (c ? '<b>' + c + '</b>' : ''); });
   }
   document.body.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.id) await call('wishAdmin', { action: 'review', id: b.dataset.id, approve: b.dataset.a === '1' });
+    const ok = b.dataset.a === '1';
+    if (b.dataset.wish) await call('wishAdmin', { action: 'review', id: b.dataset.wish, approve: ok });
+    if (b.dataset.post) await call('postAdmin', { action: 'review', id: b.dataset.post, approve: ok });
+    if (b.dataset.photo) await call('photoAdmin', { action: 'review', id: b.dataset.photo, approve: ok });
+    if (b.dataset.remove) { if (!confirm('移除这条帖子？会收回作者的 +10 发帖奖励。')) return; await call('postAdmin', { action: 'review', id: b.dataset.remove, approve: false }); }
     if (b.dataset.unflag) { const fl = JSON.parse(localStorage.getItem('h5_cloud_flags') || '{}'); delete fl[b.dataset.unflag]; localStorage.setItem('h5_cloud_flags', JSON.stringify(fl)); }
     if (b.id === 'run') { if (!confirm('补跑本月 4 个奖池？（演示：会覆盖本月演示记录）')) return; await call('luckyPick', { action: 'run', rerunDemo: true }); }
+    if (b.id === 'runXmas') await call('luckyPick', { action: 'runEvent', event: 'xmas', rerunDemo: true });
+    if (b.id === 'weekClose') { const r = await call('post', { action: 'weekClose', at: Date.now() + 7 * 86400e3, demo: true }); alert(r && r.rec && r.rec.winner ? '已结算：作者 +' + window.__GameCfgMerged().popularReward.amount + ' 颗流星（已记账，背包通知）' : '已结算：本周无人获奖'); }
     render();
   });
   render();

@@ -6,6 +6,12 @@
 module.exports = {
   CLOUD_ENV: '',            // 例如 'meteor-prod-1gxxxx'
   QR_PREFIX: 'MTGAME:',     // 二维码内容前缀；商家扫码端据此解析券码
+  // 背景音乐：包内只带夜晚曲（bgm_night.mp3），其余 4 首（早晨/白天/傍晚/流星雨）从这里下载并缓存到本地；
+  // 例如云存储/CDN 地址 'https://xxx.tcb.qcloud.la/audio_remote/'（末尾带 /）。留空 = 只用包内曲目。H5 预览固定从网站 audio_remote/ 读取。
+  AUDIO_REMOTE_BASE: '',
+  // 审核提醒（订阅消息）：管理员 openid 与模板 ID 实际在云函数环境变量 ADMIN_OPENIDS / TEMPLATE_ID 配置；
+  // 这里的 TEMPLATE_ID 仅用于管理员在审核页点「接收审核提醒」时调用 wx.requestSubscribeMessage 授权。
+  ADMIN_NOTIFY: { TEMPLATE_ID: '', batchMin: 30 },
   // 流星雨活动（注意：与分享无关，不设任何分享奖励，避免违反微信「诱导分享」规定）
   SHOWER: {
     durationSec: 10,                 // 每次流星雨持续时间
