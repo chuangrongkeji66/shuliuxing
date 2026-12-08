@@ -117,26 +117,31 @@ function create(W, H, K, makeCanvas) {
     }
     ctx.globalAlpha = 1;
   }
+  // 极光：先画到 1/3 分辨率的离屏画布（每列 1px），再平滑放大 → 没有竖条纹
+  const AS = 3, AH = H * 0.66, aur = makeCanvas(); aur.width = Math.ceil(W / AS); aur.height = Math.ceil(AH / AS);
+  const ax = aur.getContext('2d');
   function drawAurora(ctx, t) {
-    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    ax.globalCompositeOperation = 'source-over'; ax.globalAlpha = 1; ax.clearRect(0, 0, aur.width, aur.height);
+    ax.globalCompositeOperation = 'lighter';
     for (let b = 0; b < bands.length; b++) {
       const B = bands[b];
-      for (let x = -strip; x < W + strip; x += strip) {
+      for (let i = 0; i < aur.width; i++) {
+        const x = i * AS;
         const w1 = Math.sin(x * B.k + t * B.sp + B.ph), w2 = Math.sin(x * 0.0043 + t * 0.11 + B.ph * 1.7);
         const yb = H * (B.y + 0.1) + w1 * H * 0.035 + w2 * H * 0.045;
         const hh = H * B.h * (0.62 + 0.38 * Math.sin(x * 0.019 - t * 0.35 + B.ph));
         const al = 0.34 + 0.3 * Math.sin(x * 0.0125 + t * 0.27 + B.ph * 1.3) + 0.12 * w2;
         if (al < 0.05) continue;
-        ctx.globalAlpha = Math.min(0.5, al * 0.5);
-        ctx.drawImage(B.spr, 0, 0, 8, 128, x - strip * 0.9, yb - hh, strip * 2.8, hh);
+        ax.globalAlpha = Math.min(0.55, al * 0.55);
+        ax.drawImage(B.spr, 0, 0, 8, 128, i - 0.5, (yb - hh) / AS, 2, hh / AS);
       }
     }
-    ctx.restore(); ctx.globalAlpha = 1;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.imageSmoothingEnabled = true; ctx.drawImage(aur, 0, 0, W, AH); ctx.restore(); ctx.globalAlpha = 1;
   }
 
   // ---------------- 雪山 ----------------
-  const mtn = layer();
-  (function () {
+  const mtn = { c: null };
+  (false) && (function () {
     const x = mtn.x, M = rng(77);
     function range(baseY, amp, step, c1, c2, capK, capCol) {
       const pts = []; let up = true;

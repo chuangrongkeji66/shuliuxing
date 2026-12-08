@@ -26,6 +26,8 @@ try { const m = wx.getMenuButtonBoundingClientRect(); if (m && m.top) menu = m; 
 const safeBottom = sys.safeArea ? Math.max(0, H - sys.safeArea.bottom) : 0;
 
 const scene = Scene.create(W, H, K, () => wx.createCanvas());
+const Land = require('./land.js');
+const land = Land.create(W, H, K, () => wx.createCanvas());
 const audio = AudioMod.create();
 
 // ---------------- 存档 ----------------
@@ -37,11 +39,18 @@ let charKind = load(KEY.char, null); if (charKind !== 'boy' && charKind !== 'gir
 // 美术资源（原创 AI 生成卡通图，抠图后打包；加载失败时自动退回程序绘制的角色）
 const IMG = {};
 function loadImg(key, src) { try { const im = wx.createImage(); im.onload = () => { IMG[key] = im; }; im.src = src; } catch (e) {} }
-loadImg('boy', 'characters/boy.png'); loadImg('girl', 'characters/girl.png');
+loadImg('boy', 'characters/boy_back.png'); loadImg('girl', 'characters/girl_back.png');
+loadImg('mtnFar', 'images/mtn_far.png'); loadImg('mtnMid', 'images/mtn_mid.png'); loadImg('mtnFront', 'images/mtn_front.png');
+const DOG_META = require('./dogs/meta.js');
+['shiba', 'corgi', 'husky'].forEach(b => ['base', 'tail', 'earL', 'earR'].forEach(p => loadImg(b + '_' + p, 'dogs/' + b + '_' + p + '.png')));
 for (let i = 0; i < 10; i++) loadImg('a' + i, 'avatars/a' + i + '.png');
 
 // 玩家资料：昵称(2-12字) + 10 个预设头像（0-4 男生，5-9 女生）
 let profile = load(KEY.profile, null);
+// 狗狗：{ breed, name }，默认柴犬「小柴」
+function breedOf(id) { return config.DOG_BREEDS.find(b => b.id === id) || config.DOG_BREEDS[0]; }
+let dog = load('meteor_dog', null); if (!dog || !dog.breed) dog = { breed: 'shiba', name: '小柴' };
+function saveDog() { save('meteor_dog', dog); }
 if (!profile || typeof profile.name !== 'string' || !(profile.avatar >= 0 && profile.avatar < 10)) profile = null;
 const RANDOM_NAMES = ['星河旅人', '山顶小熊', '极光少年', '追星小狐', '晚风入梦', '雪夜听星', '小北极星', '流星收集员', '云上看星', '月亮同桌', '躺平观星', '北极小雪'];
 function nameLen(n) { return Array.from(n).length; }
@@ -103,11 +112,11 @@ function syncScore(force) {
   lastSync = now; dirtySync = false;
   try {
     wx.setUserCloudStorage && wx.setUserCloudStorage({
-      KVDataList: [{ key: 'meteors', value: String(total) }, { key: 'coupons', value: String(bag.length) }].concat(profile ? [{ key: 'profile', value: JSON.stringify({ n: profile.name, a: profile.avatar }) }] : []),
+      KVDataList: [{ key: 'meteors', value: String(total) }, { key: 'coupons', value: String(bag.length) }].concat(profile ? [{ key: 'profile', value: JSON.stringify({ n: profile.name, a: profile.avatar, d: dog.name, b: dog.breed }) }] : []),
       success: () => {}, fail: () => {}
     });
   } catch (e) {}
-  Cloud.syncScore(total, profile);
+  Cloud.syncScore(total, profile && Object.assign({ dogName: dog.name, dogBreed: dog.breed }, profile));
 }
 
 // ---------------- 工具函数 ----------------
@@ -141,7 +150,7 @@ let t = 0, last = Date.now(), playTime = 0;
 let meteors = [], particles = [], popups = [], ripples = [];
 let modal = !charKind ? 'pick' : null;   // null | pick | privacy | profile | coupon | bag | rank   （其余由 startFlow() 决定）
 let pickFirst = !charKind;
-const pf = { name: '', avatar: 0, first: false, editing: false, busy: false, step: 1, age: '', gender: '', interests: [] };
+const pf = { name: '', avatar: 0, first: false, editing: false, busy: false, step: 1, age: '', gender: '', interests: [], dogName: '', kb: 'name' };
 let modalT = 0;
 let gotCoupon = null, bagScroll = 0, detailUid = null;
 let nextSpawn = 0.4, sinceCoupon = 0, bump = 0, blinkT = 3, look = { x: 0, y: -0.6 };
@@ -229,7 +238,7 @@ function updateMeteors(dt) {
   }
   for (const m of meteors) {
     m.age += dt; m.x += m.vx * dt; m.y += m.vy * dt;
-    if (m.y > H * 0.6) m.alpha = Math.max(0, 1 - (m.y - H * 0.6) / (H * 0.07));
+    if (m.y > H * 0.6 && m.dogT == null) m.alpha = Math.max(0, 1 - (m.y - H * 0.6) / (H * 0.07));
     if (m.alpha <= 0 || m.x < -220 || m.x > W + 220 || m.y > H) m.dead = true;
     if (m.coupon && Math.random() < dt * 22) particles.push({ x: m.x, y: m.y, vx: rand(-15, 15), vy: rand(-15, 15), life: 0.7, max: 0.7, size: rand(1, 2.2), color: '255,214,102' });
   }
@@ -271,7 +280,7 @@ function hitMeteor(px, py) {
   return best;
 }
 function catchMeteor(m) {
-  m.dead = true;
+  m.dead = true; lookAt(m.x);
   burst(m.x, m.y, m.coupon);
   total++; bump = 1; save(KEY.total, total); dirtySync = true;
   popups.push({ x: m.x, y: m.y, t: 0, txt: '+1', gold: m.coupon });
@@ -346,14 +355,99 @@ function drawAvatarImg(idx, cx, cy, r) {
 }
 function myAvatarIdx() { return profile ? profile.avatar : (charKind === 'girl' ? 5 : 0); }
 
+// ---------------- 角色（背影站立）+ 狗狗 ----------------
+const CHAR_CFG = { boy: { headCut: 0.43, scarf: '#f2b631', scarfY: 0.45, hRatio: 1 }, girl: { headCut: 0.43, scarf: '#f6ecda', scarfY: 0.47, hRatio: 0.93 } };
+const tilt = { cur: 0, target: 0, hold: 0 };
+function lookAt(x) { tilt.target = clamp((x - land.peakX) / (W * 0.5), -1, 1) * 0.13; tilt.hold = 2.4; dogFx.ear = 1; }
+function charHeight() { return clamp(H * 0.122, 88, 124); }
+function drawCharacterAt(kind, cx, gy, hc, tt, tiltA) {
+  const im = IMG[kind]; if (!im) return;
+  const C = CHAR_CFG[kind], h = hc * C.hRatio, w = h * im.width / im.height;
+  const breath = 1 + 0.01 * Math.sin(tt * 1.7);
+  ctx.save(); ctx.translate(cx, gy); ctx.scale(1, breath);
+  // 脚下阴影
+  ctx.fillStyle = 'rgba(30,50,110,0.28)'; ctx.beginPath(); ctx.ellipse(0, 0, w * 0.55, 3.2, 0, 0, 6.283); ctx.fill();
+  const cut = Math.round(im.height * C.headCut), ov = Math.round(im.height * 0.025);
+  ctx.drawImage(im, 0, cut, im.width, im.height - cut, -w / 2, -h + h * C.headCut, w, h * (1 - C.headCut));
+  // 围巾随风飘（从颈侧向下风方向）
+  const sy = -h + h * C.scarfY, sx = w * 0.18, wv = Math.sin(tt * 3.1), wv2 = Math.sin(tt * 4.3 + 1);
+  const sw = Math.max(2.2, w * 0.085), ex = sx + w * 0.34 + wv2 * 1.5, ey = sy + h * 0.15 + wv * 1.2;
+  const path = () => { ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(sx + w * 0.3, sy + h * 0.02 + wv * 1.4, ex, ey); };
+  ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(40,24,10,0.55)'; ctx.lineWidth = sw + 1.4; path(); ctx.stroke();
+  ctx.strokeStyle = C.scarf; ctx.lineWidth = sw; path(); ctx.stroke();
+  ctx.strokeStyle = C.scarf; ctx.lineWidth = 0.9; for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(ex + i * sw * 0.3, ey); ctx.lineTo(ex + i * sw * 0.3 + 1.5 + wv * 0.8, ey + sw * 0.9); ctx.stroke(); }
+  // 头部（含帽子/头发）：绕脖子轻微倾斜，看向被点的流星
+  const piv = -h + h * C.headCut;
+  ctx.save(); ctx.translate(0, piv); ctx.rotate(tiltA + Math.sin(tt * 0.9) * 0.015);
+  ctx.drawImage(im, 0, 0, im.width, cut + ov, -w / 2, -h * C.headCut, w, h * (C.headCut + ov / im.height));
+  ctx.restore();
+  ctx.restore();
+}
+const dogFx = { ear: 0, wag: 0, jump: -1, target: null, nextCatch: 0, paws: [] };
+function scheduleDogCatch() { const r = config.DOG_HELPER.intervalSec; dogFx.nextCatch = playTime + rand(r[0], r[1]); }
+scheduleDogCatch();
+function dogPos() { const hc = charHeight(); return { x: land.peakX + hc * 0.2, y: land.peakY + 4, h: hc * 0.42 }; }
+function drawDogAt(breed, x, gy, h, tt, fx) {
+  const M = DOG_META[breed], base = IMG[breed + '_base']; if (!M || !base) return;
+  const w = h * M.w / M.h;
+  let jy = 0, sq = 1, flip = 1;
+  if (fx && fx.jump >= 0) { const p = fx.jump; jy = -Math.sin(Math.PI * p) * h * 1.25; sq = p < 0.12 ? 1 - p * 1.5 : (p > 0.88 ? 1 - (1 - p) * 1.5 : 1.04); flip = Math.cos(p * Math.PI * 2) < 0 ? -1 : 1; }
+  ctx.save(); ctx.translate(x, gy);
+  ctx.fillStyle = 'rgba(30,50,110,0.25)'; ctx.beginPath(); ctx.ellipse(0, 0, w * 0.45 * (1 + jy / (h * 3)), 2.4, 0, 0, 6.283); ctx.fill();
+  ctx.translate(0, jy); ctx.scale(flip * (2 - sq) , sq * (1 + 0.012 * Math.sin(tt * 2.2)));
+  const L = (img, pv, ang) => { if (!img) return; ctx.save(); ctx.translate(-w / 2 + pv[0] * w, -h + pv[1] * h); ctx.rotate(ang); ctx.drawImage(img, -pv[0] * w, -pv[1] * h, w, h); ctx.restore(); };
+  ctx.drawImage(base, -w / 2, -h, w, h);
+  const wagSp = fx && fx.wag > 0 ? 16 : 7, wagA = (fx && fx.wag > 0 ? 0.32 : 0.16) * Math.sin(tt * wagSp);
+  L(IMG[breed + '_tail'], M.tail, wagA);
+  const e = fx ? fx.ear : 0, tw = e > 0 ? Math.sin((1 - e) * Math.PI * 4) * 0.28 * e : Math.sin(tt * 0.7) * 0.02;
+  L(IMG[breed + '_earL'], M.earL, -tw); L(IMG[breed + '_earR'], M.earR, tw);
+  ctx.restore();
+}
+function updateDog(dt) {
+  if (dogFx.ear > 0) dogFx.ear = Math.max(0, dogFx.ear - dt * 1.6);
+  if (dogFx.wag > 0) dogFx.wag -= dt;
+  if (tilt.hold > 0) tilt.hold -= dt; else tilt.target *= 0.96;
+  tilt.cur += (tilt.target - tilt.cur) * Math.min(1, dt * 5);
+  const P = dogPos();
+  // 狗狗助手：到点就召来一颗「低空普通流星」，跳起来接住它
+  if (config.DOG_HELPER.enabled && modal === null && !dogFx.target && dogFx.jump < 0 && playTime >= dogFx.nextCatch) {
+    const dir = Math.random() < 0.5 ? 1 : -1, ang = rand(28, 40) * Math.PI / 180, sp = 210, T0 = 1.9;
+    const tx = P.x, ty = P.y - P.h * 2.1;
+    const m = { x: tx - dir * Math.cos(ang) * sp * T0, y: ty - Math.sin(ang) * sp * T0, vx: dir * Math.cos(ang) * sp, vy: Math.sin(ang) * sp, dir, ang, len: 90, r: 3.6,
+      coupon: false, age: 0, col: [255, 255, 255], dead: false, alpha: 1, dogT: T0 };
+    meteors.push(m); dogFx.target = m;
+  }
+  const m = dogFx.target;
+  if (m) {
+    m.dogT -= dt;
+    if (m.dead && dogFx.jump < 0) { dogFx.target = null; scheduleDogCatch(); }
+    else if (m.dogT <= 0.32 && dogFx.jump < 0) { dogFx.jump = 0; dogFx.ear = 1; }
+  }
+  if (dogFx.jump >= 0) {
+    dogFx.jump += dt / 0.66;
+    if (dogFx.target && dogFx.jump >= 0.5) { // 空中接住
+      const t2 = dogFx.target; t2.dead = true; dogFx.target = null;
+      total++; bump = 1; save(KEY.total, total); dirtySync = true; dogFx.wag = 2.2;
+      for (let i = 0; i < 7; i++) { const a = -Math.PI / 2 + rand(-1.3, 1.3), s = rand(30, 80); dogFx.paws.push({ x: P.x, y: P.y - P.h * 2.1, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1, rot: rand(-0.6, 0.6), s: rand(3.2, 5) }); }
+      audio.play('sparkle'); scheduleDogCatch();
+    }
+    if (dogFx.jump >= 1) dogFx.jump = -1;
+  }
+  for (const p of dogFx.paws) { p.life -= dt * 0.7; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 40 * dt; }
+  dogFx.paws = dogFx.paws.filter(p => p.life > 0);
+}
+function drawPaw(x, y, s, rot, a) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.globalAlpha = a; ctx.fillStyle = '#ffe9b0';
+  ctx.beginPath(); ctx.ellipse(0, s * 0.35, s * 0.62, s * 0.5, 0, 0, 6.283); ctx.fill();
+  [[-0.62, -0.25], [-0.22, -0.62], [0.22, -0.62], [0.62, -0.25]].forEach(q => { ctx.beginPath(); ctx.arc(q[0] * s, q[1] * s, s * 0.24, 0, 6.283); ctx.fill(); });
+  ctx.restore();
+}
 function drawCharacter() {
   if (!charKind) return;
-  const im = IMG[charKind];
-  if (!im) { scene.drawLying(ctx, charKind, scene.peakX - 6, scene.peakY + 2, scene.charScale, t, { x: 0, y: -0.6 }, false); return; }
-  const w = clamp(W * 0.5, 150, 240), h = w * im.height / im.width, gy = scene.peakY + 3, cx = scene.peakX;
-  ctx.fillStyle = 'rgba(40,80,140,0.30)'; ctx.beginPath(); ctx.ellipse(cx, gy, w * 0.42, 6, 0, 0, 6.283); ctx.fill();
-  ctx.save(); ctx.translate(cx, gy + h * 0.06); ctx.scale(1, 1 + 0.012 * Math.sin(t * 1.6)); ctx.rotate(Math.sin(t * 0.8) * 0.004);
-  ctx.drawImage(im, -w / 2, -h, w, h); ctx.restore();
+  const hc = charHeight(), P = dogPos();
+  drawCharacterAt(charKind, land.peakX - hc * 0.14, land.peakY + 4, hc, t, tilt.cur);
+  drawDogAt(dog.breed, P.x, P.y, P.h, t, dogFx);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; for (const p of dogFx.paws) drawPaw(p.x, p.y, p.s, p.rot, Math.min(1, p.life * 1.5)); ctx.restore(); ctx.globalAlpha = 1;
 }
 
 function iconBtn(cx, cy, w, h, label, kind, onTap, badge) {
@@ -413,21 +507,6 @@ function drawHud() {
   ctx.strokeStyle = '#ffd666'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(ax, ay, ar, 0, 6.283); ctx.stroke();
   addHit(ax - ar, ay - ph / 2, pw + ar, ph, () => editProfile(), true);
 
-  // 流星雨横幅 / 窗口提示
-  const by = ay + ar + 16;
-  if (shower.on || shower.bannerOut > 0) {
-    const a = shower.on ? Math.min(1, shower.banner * 3) : Math.max(0, shower.bannerOut / 1.2);
-    ctx.save(); ctx.globalAlpha = a; const bw = 214, bx = W / 2 - bw / 2, bh = 36;
-    const bg = ctx.createLinearGradient(bx, 0, bx + bw, 0); bg.addColorStop(0, 'rgba(255,120,200,0.9)'); bg.addColorStop(0.5, 'rgba(140,110,255,0.92)'); bg.addColorStop(1, 'rgba(70,200,255,0.9)');
-    rr(bx, by, bw, bh, 18); ctx.fillStyle = bg; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 1.2; ctx.stroke();
-    text('流星雨来袭！' + (shower.on ? Math.ceil(Math.max(0, shower.left)) + 's' : ''), W / 2, by + bh / 2 + 1, 17, '#fff', 'center', 'bold');
-    if (shower.on) { ctx.fillStyle = 'rgba(255,255,255,0.9)'; rr(bx + 14, by + bh - 5, (bw - 28) * clamp(shower.left / SH.durationSec, 0, 1), 2.5, 1.2); ctx.fill(); }
-    ctx.restore();
-  } else if (inDailyWindow() && modal === null) {
-    const w = SH.dailyWindow;
-    text('流星雨时间 ' + w.startHour + ':00–' + w.endHour + ':00 · 流星更密集', W / 2, by + 12, 12, 'rgba(255,230,160,0.9)', 'center');
-  }
-
   // 底部按钮行
   const bw = Math.min(76, (W - 28 - 24) / 4), bh2 = 56, gap = 8, rowW = bw * 4 + gap * 3;
   const cy = H - safeBottom - 14 - bh2 / 2; let cx = W / 2 - rowW / 2 + bw / 2;
@@ -437,11 +516,6 @@ function drawHud() {
   iconBtn(cx, cy, bw, bh2, '换角色', 'char', () => { pickFirst = false; openModal('pick'); }, 0); cx += bw + gap;
   iconBtn(cx, cy, bw, bh2, '分享', 'share', () => shareGame(), 0);
 
-  // 新手提示
-  if (!modal && total < 3 && playTime < 40) {
-    text('轻点划过的流星，给它点个星光', W / 2, cy - bh2 / 2 - 34, 14, 'rgba(255,255,255,0.88)', 'center');
-    text('金色「广告」流星里藏着商家优惠券', W / 2, cy - bh2 / 2 - 14, 12, 'rgba(255,224,150,0.9)', 'center');
-  }
 }
 
 function shareGame() {
@@ -514,27 +588,50 @@ function drawStub(c, x, y, w, h, dead) { // 左侧券根：渐变 + 行业花纹
 }
 
 // ---------------- 弹层：选角色 ----------------
+function setBreed(id) {
+  const old = breedOf(dog.breed), nb = breedOf(id);
+  if (!dog.name || dog.name === old.defaultName) dog.name = nb.defaultName;   // 没改过名字 → 跟着换成新品种的默认名
+  dog.breed = nb.id; saveDog(); dogFx.ear = 1; dogFx.wag = 1.2; syncScore(true);
+}
+function pickCard(x, y, w, h, sel) {
+  const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, 'rgba(48,80,150,0.9)'); g.addColorStop(1, 'rgba(14,28,68,0.95)');
+  rr(x, y, w, h, 20); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = sel ? '#ffd666' : 'rgba(190,225,255,0.35)'; ctx.lineWidth = sel ? 3 : 1.2; ctx.stroke();
+  if (sel) { rr(x + w - 30, y + 8, 22, 22, 11); ctx.fillStyle = '#ffd666'; ctx.fill(); ctx.strokeStyle = '#4a2c00'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(x + w - 24.5, y + 19); ctx.lineTo(x + w - 20.5, y + 23); ctx.lineTo(x + w - 13.5, y + 14.5); ctx.stroke(); }
+}
 function drawPick() {
-  dim(0.72);
-  const ty = H * 0.14;
-  ctx.save(); ctx.shadowColor = 'rgba(120,220,255,0.9)'; ctx.shadowBlur = 22; text(GAME_NAME, W / 2, ty, 46, '#ffffff', 'center', 'bold'); ctx.restore();
-  text(GAME_NAME, W / 2, ty, 46, '#ffffff', 'center', 'bold');
-  text('选一个小伙伴，躺在山顶一起看流星', W / 2, ty + 42, 14, 'rgba(255,255,255,0.82)', 'center');
-  const cw = Math.min(168, (W - 52) / 2), gap = 14, y = H * 0.27, ch = (cw - 12) * 0.68 + 14 + 84;
+  dim(0.74);
+  addHit(0, 0, W, H, () => {});
+  const ty = Math.max(menu.bottom + 34, H * 0.1);
+  ctx.save(); ctx.shadowColor = 'rgba(120,220,255,0.9)'; ctx.shadowBlur = 22; text(GAME_NAME, W / 2, ty, 42, '#ffffff', 'center', 'bold'); ctx.restore();
+  text(GAME_NAME, W / 2, ty, 42, '#ffffff', 'center', 'bold');
+  text('选一个小伙伴，和狗狗一起站在山顶看流星', W / 2, ty + 38, 14, 'rgba(255,255,255,0.82)', 'center');
+  // 角色（背影）
+  const gap = 14, cw = Math.min(160, (W - 48 - gap) / 2), ch = Math.min(232, H * 0.27); let y = ty + 62;
   ['boy', 'girl'].forEach((k, i) => {
-    const x = W / 2 - cw - gap / 2 + i * (cw + gap), sel = charKind === k, C = Scene.CHARS[k], im = IMG[k];
-    const g = ctx.createLinearGradient(0, y, 0, y + ch); g.addColorStop(0, 'rgba(48,80,150,0.92)'); g.addColorStop(1, 'rgba(14,28,68,0.96)');
-    rr(x, y, cw, ch, 22); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = sel ? '#ffd666' : 'rgba(190,225,255,0.4)'; ctx.lineWidth = sel ? 3 : 1.2; ctx.stroke();
-    if (im) { const iw = cw - 12, ih = iw * im.height / im.width; ctx.drawImage(im, x + 6, y + 14 + Math.sin(t * 1.6 + i) * 1.5, iw, ih); }
-    text(C.name, x + cw / 2, y + ch - 46, 20, '#fff', 'center', 'bold');
-    text(k === 'boy' ? '活泼的小男孩' : '温柔的小女孩', x + cw / 2, y + ch - 22, 12, 'rgba(255,255,255,0.7)', 'center');
-    if (sel) { rr(x + cw - 34, y + 10, 24, 24, 12); ctx.fillStyle = '#ffd666'; ctx.fill(); ctx.strokeStyle = '#4a2c00'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(x + cw - 28, y + 22); ctx.lineTo(x + cw - 23, y + 27); ctx.lineTo(x + cw - 15, y + 17); ctx.stroke(); }
-    addHit(x, y, cw, ch, () => {
-      charKind = k; save(KEY.char, k); audio.play('sparkle');
-      modal = null; pickFirst = false; startFlow();
-    }, true);
+    const x = W / 2 - cw - gap / 2 + i * (cw + gap), sel = charKind === k, C = Scene.CHARS[k];
+    pickCard(x, y, cw, ch, sel);
+    drawCharacterAt(k, x + cw / 2, y + ch - 52, ch - 74, t + i, 0);
+    text(C.name, x + cw / 2, y + ch - 32, 18, '#fff', 'center', 'bold');
+    text(k === 'boy' ? '活泼的小男孩' : '温柔的小女孩', x + cw / 2, y + ch - 12, 12, 'rgba(255,255,255,0.7)', 'center');
+    addHit(x, y, cw, ch, () => { charKind = k; save(KEY.char, k); audio.play('sparkle'); }, true);
   });
-  text(pickFirst ? '轻点角色继续' : '轻点角色即可切换', W / 2, y + ch + 30, 14, 'rgba(255,224,150,0.95)', 'center');
+  // 狗狗（背影坐姿）
+  y += ch + 28;
+  text('选一只狗狗', W / 2, y, 15, '#fff', 'center', 'bold'); y += 16;
+  const dg = 10, dw = (cw * 2 + gap - dg * 2) / 3, dh = Math.min(132, H * 0.155), dx0 = W / 2 - cw - gap / 2;
+  config.DOG_BREEDS.forEach((b, i) => {
+    const x = dx0 + i * (dw + dg), sel = dog.breed === b.id;
+    pickCard(x, y, dw, dh, sel);
+    drawDogAt(b.id, x + dw / 2, y + dh - 30, dh - 46, t + i * 0.7, { ear: sel ? dogFx.ear : 0, wag: sel ? 1 : 0, jump: -1 });
+    text(b.name, x + dw / 2, y + dh - 14, 14, sel ? '#ffd666' : '#fff', 'center', 'bold');
+    addHit(x, y, dw, dh, () => { setBreed(b.id); audio.play('sparkle'); }, true);
+  });
+  y += dh + 22;
+  const bw = cw * 2 + gap;
+  button(W / 2 - bw / 2, y, bw, 48, pickFirst ? (charKind ? '下一步' : '先选一个小伙伴') : '完成', charKind ? 'primary' : 'plain', () => {
+    if (!charKind) { toast('先选一个小伙伴'); return; }
+    modal = null; if (pickFirst) { pickFirst = false; startFlow(); }
+  });
   if (!pickFirst) closeX(W - 34, menu.top + 16, () => { modal = null; });
 }
 
@@ -608,6 +705,7 @@ function openProfile(first, kind, step) {
   const base = (profile && !first) ? profile : null;
   pf.name = base ? base.name : RANDOM_NAMES[Math.floor(Math.random() * RANDOM_NAMES.length)];
   pf.avatar = base ? base.avatar : ((kind || charKind) === 'girl' ? 5 : 0);
+  pf.dogName = dog.name || breedOf(dog.breed).defaultName;
   pf.age = base && base.age ? base.age : ''; pf.gender = base && base.gender ? base.gender : ''; pf.interests = base && base.interests ? base.interests.slice() : [];
   openModal('profile');
 }
@@ -616,13 +714,13 @@ function editProfile() { // 点 HUD：未同意隐私的先走同意流程
   openProfile(!profile);
 }
 function hideKb() { pf.editing = false; try { wx.hideKeyboard && wx.hideKeyboard({}); } catch (e) {} }
-function showKb() {
-  pf.editing = true;
-  try { wx.showKeyboard({ defaultValue: pf.name, maxLength: 12, multiple: false, confirmHold: false, confirmType: 'done' }); } catch (e) {}
+function showKb(target) {
+  pf.editing = true; pf.kb = target || 'name';
+  try { wx.showKeyboard({ defaultValue: pf.kb === 'dog' ? pf.dogName : pf.name, maxLength: pf.kb === 'dog' ? 8 : 12, multiple: false, confirmHold: false, confirmType: 'done' }); } catch (e) {}
 }
 try {
-  wx.onKeyboardInput && wx.onKeyboardInput(r => { if (modal === 'profile') pf.name = (r && r.value) || ''; });
-  wx.onKeyboardConfirm && wx.onKeyboardConfirm(r => { if (modal === 'profile') { pf.name = (r && r.value) || pf.name; hideKb(); } });
+  wx.onKeyboardInput && wx.onKeyboardInput(r => { if (modal === 'profile') { if (pf.kb === 'dog') pf.dogName = (r && r.value) || ''; else pf.name = (r && r.value) || ''; } });
+  wx.onKeyboardConfirm && wx.onKeyboardConfirm(r => { if (modal === 'profile') { if (pf.kb === 'dog') pf.dogName = (r && r.value) || pf.dogName; else pf.name = (r && r.value) || pf.name; hideKb(); } });
   wx.onKeyboardComplete && wx.onKeyboardComplete(() => { pf.editing = false; });
 } catch (e) {}
 
@@ -634,15 +732,27 @@ function validName(n) {
   if (bad) return '昵称含有不合适的内容，请换一个';
   return '';
 }
-function stepNext() { // 第 1 步「下一步」：检查昵称（本地 + 云函数 security.msgSecCheck）
+function validDogName(n) {
+  const len = nameLen(n);
+  if (len < 1 || len > 8) return '狗狗名字需要 1–8 个字';
+  if (!/^[\u4e00-\u9fa5A-Za-z0-9_·\-]+$/.test(n)) return '狗狗名字只能包含中英文、数字和下划线';
+  if ((config.BAD_WORDS || []).some(w => n.indexOf(w) >= 0)) return '狗狗名字含有不合适的内容，请换一个';
+  return '';
+}
+function stepNext() { // 第 1 步「下一步」：检查昵称 + 狗狗名字（本地 + 云函数 security.msgSecCheck）
   if (pf.busy) return;
   const n = (pf.name || '').trim(); pf.name = n;
-  const err = validName(n); if (err) { toast(err); return; }
+  const dn = (pf.dogName || '').trim(); pf.dogName = dn;
+  const err = validName(n) || validDogName(dn); if (err) { toast(err); return; }
   hideKb(); pf.busy = true;
   Cloud.checkText(n).then(r => {
-    pf.busy = false;
-    if (r && r.ok === false) { toast('昵称含有不合适的内容，请换一个'); return; }
-    pf.step = 2; modalT = 0;
+    if (r && r.ok === false) { pf.busy = false; toast('昵称含有不合适的内容，请换一个'); return; }
+    return Cloud.checkText(dn).then(r2 => {
+      pf.busy = false;
+      if (r2 && r2.ok === false) { toast('狗狗名字含有不合适的内容，请换一个'); return; }
+      dog.name = dn; saveDog();
+      pf.step = 2; modalT = 0;
+    });
   });
 }
 function finishProfile(skipOptional) {
@@ -669,7 +779,7 @@ function chipBtn(label, x, y, w, h, sel, fn) {
 function drawProfile() {
   dim(0.74);
   const p = panelRect(true), cx = p.x + p.w / 2;
-  { const hh = Math.min(p.h, pf.step === 2 ? 640 : 600); p.y += Math.round((p.h - hh) / 2); p.h = hh; }
+  { const hh = Math.min(p.h, pf.step === 2 ? 640 : 610); p.y += Math.round((p.h - hh) / 2); p.h = hh; }
   addHit(0, 0, W, H, () => { if (pf.editing) hideKb(); else if (!pf.first) modal = null; });
   drawPanel(p, pf.step === 1 ? (pf.first ? '欢迎来到 ' + GAME_NAME : '修改资料') : '再告诉我们一点点');
   addHit(p.x, p.y, p.w, p.h, () => { if (pf.editing) hideKb(); });
@@ -683,15 +793,28 @@ function drawProfile() {
   y += pr + 16;
   const fx = p.x + 18, fw = p.w - 36, fh = 44, dw = 64;
   rr(fx, y, fw - dw - 8, fh, 14); ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fill();
-  ctx.strokeStyle = pf.editing ? '#ffd666' : 'rgba(190,225,255,0.45)'; ctx.lineWidth = pf.editing ? 2 : 1.2; ctx.stroke();
+  ctx.strokeStyle = pf.editing && pf.kb === 'name' ? '#ffd666' : 'rgba(190,225,255,0.45)'; ctx.lineWidth = pf.editing && pf.kb === 'name' ? 2 : 1.2; ctx.stroke();
   const shown = pf.name ? fit(pf.name, fw - dw - 8 - 28, 17, 'bold') : '点这里输入昵称';
-  text(shown + (pf.editing && Math.floor(t * 2) % 2 === 0 ? '|' : ''), fx + 14, y + fh / 2 + 1, 17, pf.name ? '#fff' : 'rgba(255,255,255,0.45)', 'left', pf.name ? 'bold' : '');
-  addHit(fx, y, fw - dw - 8, fh, () => showKb(), true);
+  text(shown + (pf.editing && pf.kb === 'name' && Math.floor(t * 2) % 2 === 0 ? '|' : ''), fx + 14, y + fh / 2 + 1, 17, pf.name ? '#fff' : 'rgba(255,255,255,0.45)', 'left', pf.name ? 'bold' : '');
+  addHit(fx, y, fw - dw - 8, fh, () => showKb('name'), true);
   rr(fx + fw - dw, y, dw, fh, 14); ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.stroke();
   text('随机', fx + fw - dw / 2, y + fh / 2 + 1, 15, '#fff', 'center', 'bold');
   addHit(fx + fw - dw, y, dw, fh, () => { pf.name = RANDOM_NAMES[Math.floor(Math.random() * RANDOM_NAMES.length)]; if (pf.editing) hideKb(); }, true);
   y += fh + 16;
-  text('昵称 2–12 个字，会显示在计数器和好友排行榜', cx, y, 12, 'rgba(255,255,255,0.55)', 'center'); y += small ? 20 : 26;
+  text('昵称 2–12 个字，会显示在计数器和好友排行榜', cx, y, 12, 'rgba(255,255,255,0.55)', 'center'); y += small ? 14 : 18;
+  // 狗狗名字（1–8 个字）
+  { const B = breedOf(dog.breed), lw = 92, fh2 = 40;
+    drawDogAt(dog.breed, fx + 18, y + fh2 - 4, fh2 - 4, t, { ear: 0, wag: 1, jump: -1 });
+    text('我的' + B.name, fx + 38, y + fh2 / 2 + 1, 13, 'rgba(255,255,255,0.85)', 'left', 'bold');
+    const ix = fx + lw, iw2 = fw - lw - dw - 8;
+    rr(ix, y, iw2, fh2, 12); ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fill();
+    const ed = pf.editing && pf.kb === 'dog'; ctx.strokeStyle = ed ? '#ffd666' : 'rgba(190,225,255,0.45)'; ctx.lineWidth = ed ? 2 : 1.2; ctx.stroke();
+    text((pf.dogName || '给狗狗起个名字') + (ed && Math.floor(t * 2) % 2 === 0 ? '|' : ''), ix + 12, y + fh2 / 2 + 1, 15, pf.dogName ? '#fff' : 'rgba(255,255,255,0.45)', 'left', 'bold');
+    addHit(ix, y, iw2, fh2, () => showKb('dog'), true);
+    rr(fx + fw - dw, y, dw, fh2, 12); ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.stroke();
+    text('默认', fx + fw - dw / 2, y + fh2 / 2 + 1, 14, '#fff', 'center', 'bold');
+    addHit(fx + fw - dw, y, dw, fh2, () => { pf.dogName = B.defaultName; if (pf.editing) hideKb(); }, true);
+    y += fh2 + (small ? 14 : 20); }
   const gap = 8, s = Math.min(64, (p.w - 36 - gap * 4) / 5), gx = cx - (s * 5 + gap * 4) / 2;
   [['男生头像', 0], ['女生头像', 5]].forEach(([lab, base]) => {
     text(lab, p.x + 20, y, 13, 'rgba(255,255,255,0.8)', 'left', 'bold'); y += small ? 12 : 16;
@@ -819,7 +942,7 @@ function drawBag() {
   drawPanel(p, '我的背包');
   addHit(p.x, p.y, p.w, p.h, () => {});
   closeX(p.x + p.w - 26, p.y + 28, () => { modal = null; });
-  text(bag.length ? '共 ' + bag.length + ' 张 · 点击查看券码' : '', p.x + p.w / 2, p.y + 52, 12, 'rgba(255,255,255,0.6)', 'center');
+  text((bag.length ? '共 ' + bag.length + ' 张 · 点击查看券码' : '') + (dog.name ? (bag.length ? ' · ' : '') + dog.name + '陪你一起收集' : ''), p.x + p.w / 2, p.y + 52, 12, 'rgba(255,255,255,0.6)', 'center');
   const ax = p.x + 12, ay = p.y + 68, aw = p.w - 24, ah = p.h - 68 - 14;
   if (!bag.length) {
     text('背包空空如也', W / 2, p.y + p.h / 2 - 20, 18, '#fff', 'center', 'bold');
@@ -936,6 +1059,7 @@ function frame() {
   modalT += dt;
   const live = modal === null || modal === 'pick' || modal === 'profile' || modal === 'privacy';
   if (live) updateMeteors(dt);
+  updateDog(dt);
   updateFx(dt);
   if (dirtySync && Date.now() - lastSync > 4000) syncScore(false);
 
@@ -944,10 +1068,10 @@ function frame() {
   scene.drawSky(ctx, t);
   scene.drawAurora(ctx, t);
   drawMeteors();
-  ctx.drawImage(scene.mtn.c, 0, 0, W, H);
+  land.draw(ctx, t, IMG);
   drawCharacter();
   drawFx();
-  if (!(modal === 'pick' && pickFirst) && !(modal === 'privacy' && !profile) && !(modal === 'profile' && pf.first)) drawHud();
+  if (modal !== 'pick' && !(modal === 'privacy' && !profile) && !(modal === 'profile' && pf.first)) drawHud();
   if (modal === 'pick') drawPick();
   else if (modal === 'privacy') drawPrivacy();
   else if (modal === 'profile') drawProfile();
@@ -1011,6 +1135,7 @@ try {
       bag = [0, 5, 4, 1, 6, 7].map(i => out[i]).filter(Boolean); bag.forEach((c, i) => { c.gotAt -= i * 1000; }); bag[3].status = 'used'; bag[3].usedAt = Date.now() - 3600000; bag[5].expireAt = Date.now() - 86400000; save(KEY.bag, bag);
     },
     openProfile, setProfile: (n, a, age, gender, interests) => { profile = { name: n, avatar: a, age: age || '25-34', gender: gender || '', interests: interests || [] }; save(KEY.profile, profile); },
+    dogCatch: () => { dogFx.nextCatch = playTime; }, setBreed, get dog() { return dog; }, get dogJump() { return dogFx.jump; },
     popup: i => { gotCoupon = bag[i || 0]; openModal('coupon'); },
     setHour: (h, dow) => { Merchants.setDebugTime(h == null ? null : { hour: h, dow: dow == null ? 3 : dow }); }, get timeNow() { return Merchants.bjTime(); },
     openPrivacy: () => openModal('privacy'), startFlow, consent, get ctx() { return playerCtx(); }, get locState() { return locState; }, get behavior() { return behavior; },

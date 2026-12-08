@@ -48,7 +48,7 @@ function load() {
         let pr = null; try { pr = pk ? JSON.parse(pk.value) : null; } catch (e) {}
         // 优先显示玩家在游戏里设置的昵称 + 预设头像；没设置过则退回微信昵称头像（开放数据域内无需授权）
         return {
-          name: (pr && pr.n) || f.nickname || '神秘好友',
+          name: (pr && pr.n) || f.nickname || '神秘好友', dogName: (pr && pr.d) || '', breed: (pr && pr.b) || '',
           avatar: (pr && pr.a >= 0) ? 'avatars/a' + pr.a + '.png' : f.avatarUrl,
           count: kv ? parseInt(kv.value, 10) || 0 : 0, wxName: f.nickname, wxAvatar: f.avatarUrl
         };
@@ -96,9 +96,15 @@ function draw() {
     else { ctx.fillStyle = '#4a6a9a'; ctx.fillRect(ax - ar, cy - ar, ar * 2, ar * 2); }
     ctx.restore();
     // 昵称
-    ctx.fillStyle = '#fff'; ctx.font = '15px ' + FONT; ctx.textAlign = 'left';
-    let name = f.name; while (ctx.measureText(name).width > S.w - 190 && name.length > 2) name = name.slice(0, -1);
-    ctx.fillText(name === f.name ? name : name + '…', 92, cy + 1);
+    // 昵称（第一行）+「和 狗狗名」+ 小品种图标（第二行），如：极光小熊 / 和 小柴
+    const maxW = S.w - 190;
+    const cut = (s, f) => { ctx.font = f; let n = s; while (ctx.measureText(n).width > maxW && n.length > 1) n = n.slice(0, -1); return n === s ? s : n + '…'; };
+    ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
+    if (f.dogName) {
+      const nm = cut(f.name, '15px ' + FONT); ctx.fillText(nm, 92, cy - 8);
+      const dn = cut('和 ' + f.dogName, '12px ' + FONT); ctx.fillStyle = 'rgba(255,224,160,0.9)'; ctx.fillText(dn, 92, cy + 11);
+      if (f.breed) { const di = loadImg('dogs/' + f.breed + '.png'); if (di) ctx.drawImage(di, 92 + ctx.measureText(dn).width + 4, cy + 2, 18, 18); }
+    } else { ctx.fillText(cut(f.name, '15px ' + FONT), 92, cy + 1); }
     // 数量
     ctx.textAlign = 'right'; ctx.fillStyle = '#ffd666'; ctx.font = 'bold 18px ' + FONT;
     ctx.fillText(String(f.count), S.w - 40, cy + 1);

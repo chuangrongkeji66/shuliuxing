@@ -8,7 +8,7 @@
   const IS_PHONE = Math.min(window.innerWidth, window.innerHeight) <= 600;
   const wrapEl = document.getElementById('wrap');
   if (IS_PHONE) { wrapEl.classList.add('full'); }
-  const FILES = ['game.js', 'scene.js', 'merchants.js', 'categories.js', 'audio.js', 'cloud.js', 'config.js', 'libs/qrcode.js', 'openDataContext/index.js'];
+  const FILES = ['game.js', 'scene.js', 'merchants.js', 'categories.js', 'land.js', 'dogs/meta.js', 'audio.js', 'cloud.js', 'config.js', 'libs/qrcode.js', 'openDataContext/index.js'];
   const src = {};
   await Promise.all(FILES.map(async f => { src[f] = await (await fetch(ROOT + f + '?v=' + Date.now())).text(); }));
 
@@ -52,11 +52,11 @@
     return 'data:image/svg+xml;utf8,' + encodeURIComponent(s);
   }
   const FRIENDS = [
-    { nickname: '示例好友·阿星', avatarUrl: avatarSvg('#ff9aa2', '#fff'), n: 328, p: { n: '示例·阿星', a: 2 } },
-    { nickname: '示例好友·小雪', avatarUrl: avatarSvg('#9ad1ff', '#fff'), n: 251, p: { n: '示例·小雪', a: 6 } },
-    { nickname: '示例好友·北极熊', avatarUrl: avatarSvg('#b5ead7', '#fff'), n: 176, p: { n: '示例·北极熊', a: 3 } },
-    { nickname: '示例好友·晚风', avatarUrl: avatarSvg('#e2b6ff', '#fff'), n: 94, p: { n: '示例·晚风', a: 8 } },
-    { nickname: '示例好友·小满', avatarUrl: avatarSvg('#ffdfa0', '#fff'), n: 37, p: { n: '示例·小满', a: 9 } }
+    { nickname: '示例好友·阿星', avatarUrl: avatarSvg('#ff9aa2', '#fff'), n: 328, p: { n: '示例·阿星', d: '豆豆', b: 'shiba', a: 2 } },
+    { nickname: '示例好友·小雪', avatarUrl: avatarSvg('#9ad1ff', '#fff'), n: 251, p: { n: '示例·小雪', d: '雪球', b: 'husky', a: 6 } },
+    { nickname: '示例好友·北极熊', avatarUrl: avatarSvg('#b5ead7', '#fff'), n: 176, p: { n: '示例·北极熊', d: '短腿', b: 'corgi', a: 3 } },
+    { nickname: '示例好友·晚风', avatarUrl: avatarSvg('#e2b6ff', '#fff'), n: 94, p: { n: '示例·晚风', d: '小柴', b: 'shiba', a: 8 } },
+    { nickname: '示例好友·小满', avatarUrl: avatarSvg('#ffdfa0', '#fff'), n: 37, p: { n: '示例·小满', d: '二哈', b: 'husky', a: 9 } }
   ];
   const SELF = { nickName: '我', avatarUrl: avatarSvg('#ffd666', '#7a4a00') };
 

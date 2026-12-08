@@ -36,6 +36,13 @@ module.exports = {
     unknownAgeAsMinor: true,   // 未成年人保护：年龄未知（拒绝隐私授权/未填写）按未成年人处理，不发 adultOnly 券
     useLocation: true          // 是否启用「附近商家」（还需玩家同意并授权模糊定位；拒绝则不按距离过滤）
   },
+  // 狗狗：三个品种（背影坐姿），默认柴犬；名字 1–8 个字，和昵称一样走内容安全检查
+  DOG_BREEDS: [
+    { id: 'shiba', name: '柴犬', defaultName: '小柴' },
+    { id: 'corgi', name: '柯基', defaultName: '短腿' },
+    { id: 'husky', name: '哈士奇', defaultName: '二哈' }
+  ],
+  DOG_HELPER: { intervalSec: [30, 60], enabled: true },   // 每 30–60 秒（活跃游戏时间）狗狗跳起来接住一颗低空普通流星 +1；从不接券流星
   PRIVACY_VERSION: 1,          // 隐私文案版本；升级后会重新征求同意
   // 昵称本地敏感词（仅作第一道过滤；正式检测由云函数 checkText 调用 security.msgSecCheck 完成）
   BAD_WORDS: ['客服', '官方', '管理员', '微信', '傻逼', '操你', '妈的'],
