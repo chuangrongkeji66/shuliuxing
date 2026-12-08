@@ -1002,7 +1002,7 @@ function drawBag() {
   let ay0 = 68;
   if (wishSt.myWin) {
     rr(p.x + 12, p.y + 66, p.w - 24, 34, 12); ctx.fillStyle = 'rgba(255,214,102,0.2)'; ctx.fill(); ctx.strokeStyle = '#ffd666'; ctx.lineWidth = 1; ctx.stroke();
-    text('你的愿望被选为本周幸运儿 · 去愿望瓶查看 ›', p.x + p.w / 2, p.y + 83, 13, '#ffd666', 'center', 'bold');
+    text('你的愿望被选为本月幸运儿 · 去愿望瓶查看 ›', p.x + p.w / 2, p.y + 83, 13, '#ffd666', 'center', 'bold');
     addHit(p.x + 12, p.y + 66, p.w - 24, 34, () => openBottle('bag'), true); ay0 = 110;
   }
   const ax = p.x + 12, ay = p.y + ay0, aw = p.w - 24, ah = p.h - ay0 - 14;
@@ -1188,7 +1188,7 @@ function wrapLines(s, maxW, sz, weight, maxLines) {
 }
 function twoStep(key, fn) { if (confirmKey === key && confirmT > 0) { confirmKey = ''; fn(); } else { confirmKey = key; confirmT = 3; } }
 function showWishKb() {
-  if (wq().left <= 0) { toast('再数 ' + wq().need + ' 颗流星，就能获得一次许愿机会'); return; }
+  if (wq().left <= 0) { toast(wq().done ? '4 次许愿机会都已用完，敬请期待新活动' : '再数 ' + wq().need + ' 颗流星，就能获得一次许愿机会'); return; }
   wf.editing = true;
   try { wx.showKeyboard({ defaultValue: wf.text, maxLength: Wish.MAX_LEN, multiple: true, confirmHold: false, confirmType: 'done' }); } catch (e) {}
 }
@@ -1202,7 +1202,7 @@ function openWall() {
 function openRules(from) { rulesBack = from || 'wall'; rulesScroll = 0; openModal('rules'); }
 function submitWish() {
   if (wf.busy) return;
-  const q = wq(); if (q.left <= 0) { toast('再数 ' + q.need + ' 颗流星，就能获得一次许愿机会'); return; }
+  const q = wq(); if (q.left <= 0) { toast(q.done ? '4 次许愿机会都已用完，敬请期待新活动' : '再数 ' + q.need + ' 颗流星，就能获得一次许愿机会'); return; }
   const v = Wish.validate(wf.text, config.BAD_WORDS); if (v.err) { toast(v.err); return; }
   let isPublic = wf.isPublic;
   if (isPublic && !consent()) { isPublic = false; toast('未同意隐私保护指引，愿望只保存在愿望瓶'); }
@@ -1311,7 +1311,7 @@ function drawWishPanel() {
   y += 26;
   const tier = Wish.nextWishTier(wishSt.used);
   if (q.left > 0) { ctx.save(); ctx.shadowColor = 'rgba(255,200,90,0.8)'; ctx.shadowBlur = 8; text(Wish.tierText(tier), cx, y, 13.5, '#ffe9a8', 'center', 'bold'); ctx.restore(); }
-  else text('再数 ' + q.need + ' 颗流星，就能获得一次许愿机会', cx, y, 12.5, 'rgba(255,255,255,0.65)', 'center');
+  else text(q.done ? '4 次许愿机会都已用完，敬请期待新活动' : '再数 ' + q.need + ' 颗流星，就能获得一次许愿机会', cx, y, 12.5, 'rgba(255,255,255,0.65)', 'center');
   y += 22;
   // 输入框
   const fx = p.x + 20, fw = p.w - 40, fh = 98, off = q.left <= 0;
@@ -1321,7 +1321,7 @@ function drawWishPanel() {
   if (wf.text) {
     const ls = wrapLines(wf.text, fw - 28, 16, 'bold', 3);
     ls.forEach((l, i) => text(l + (wf.editing && i === ls.length - 1 && Math.floor(t * 2) % 2 === 0 ? '|' : ''), fx + 14, y + 22 + i * 24, 16, '#fff', 'left', 'bold'));
-  } else text((wf.editing && Math.floor(t * 2) % 2 === 0 ? '|' : '') + (tier.ultimate && q.left > 0 ? '终极心愿：写下你最想要的东西（30 字以内）' : '对着流星许下一个心愿（30 字以内）'), fx + 14, y + 22, 14, 'rgba(255,255,255,0.45)', 'left');
+  } else text((wf.editing && Math.floor(t * 2) % 2 === 0 ? '|' : '') + '对着流星许下一个心愿（30 字以内）', fx + 14, y + 22, 14, 'rgba(255,255,255,0.45)', 'left');
   const n = Wish.textLen(wf.text);
   text(n + '/' + Wish.MAX_LEN, fx + fw - 12, y + fh - 14, 12, n > Wish.MAX_LEN ? '#ff8a8a' : 'rgba(255,255,255,0.5)', 'right');
   ctx.globalAlpha = 1;
@@ -1341,7 +1341,7 @@ function drawWishPanel() {
   button(fx, y, hw, 42, '愿望瓶 · ' + wishSt.list.length, 'plain', () => { hideWishKb(); openBottle('wish'); });
   button(fx + hw + 12, y, hw, 42, '许愿墙', 'plain', () => { hideWishKb(); openWall(); });
   y += 58;
-  text('每档每周随机挑选一位幸运儿 · 免单券由' + WCFG.organizer + '出资', cx, y, 12, 'rgba(255,224,150,0.85)', 'center');
+  text('每月随机挑选幸运儿 · 免单券由' + WCFG.organizer + '出资', cx, y, 12, 'rgba(255,224,150,0.85)', 'center');
   text('活动规则 ›', cx, y + 20, 12, 'rgba(160,210,255,0.95)', 'center', 'bold');
   addHit(cx - 50, y + 8, 100, 26, () => { hideWishKb(); openRules('wish'); }, true);
 }
@@ -1358,14 +1358,14 @@ function drawBottle() {
     const bx = p.x + 12, bw = p.w - 24, by = p.y + top;
     const g = ctx.createLinearGradient(bx, 0, bx + bw, 0); g.addColorStop(0, 'rgba(255,214,102,0.32)'); g.addColorStop(1, 'rgba(255,160,90,0.18)');
     rr(bx, by, bw, 62, 14); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#ffd666'; ctx.lineWidth = 1.2; ctx.stroke();
-    text('你的愿望被选为本周幸运儿', bx + 14, by + 19, 14, '#ffd666', 'left', 'bold');
+    text('你的愿望被选为本月幸运儿', bx + 14, by + 19, 14, '#ffd666', 'left', 'bold');
     text(wrapLines('「' + wishSt.myWin.text + '」 · 奖品：' + wishSt.myWin.prize, bw - 28, 12, '', 1)[0], bx + 14, by + 42, 12, 'rgba(255,255,255,0.85)', 'left');
     top += 72;
   }
   const A = listArea(p, top);
   if (!wishSt.list.length) {
     text('愿望瓶还是空的', W / 2, A.y + A.h / 2 - 16, 17, '#fff', 'center', 'bold');
-    text('数到 909 颗流星，就能许下第一个心愿', W / 2, A.y + A.h / 2 + 14, 13, 'rgba(255,255,255,0.7)', 'center'); return;
+    text('数到 999 颗流星，就能许下第一个心愿', W / 2, A.y + A.h / 2 + 14, 13, 'rgba(255,255,255,0.7)', 'center'); return;
   }
   const cards = wishSt.list.map(w => ({ w, lines: wrapLines(w.text, A.w - 28, 15, 'bold') }));
   const hOf = c => 50 + c.lines.length * 21, total2 = cards.reduce((s, c) => s + hOf(c) + 10, 0);
@@ -1378,7 +1378,7 @@ function drawBottle() {
       rr(A.x, y, A.w, h, 14); ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.fill(); ctx.strokeStyle = 'rgba(190,225,255,0.25)'; ctx.lineWidth = 1; ctx.stroke();
       text(Wish.fmtDate(w.createdAt), A.x + 14, y + 18, 12, 'rgba(255,255,255,0.55)', 'left');
       const st = statusTag(w); font(12); const tx0 = A.x + 14 + ctx.measureText(Wish.fmtDate(w.createdAt)).width + 8, tw0 = tag(st[0], tx0, y + 18, st[1], 10.5);
-      if (w.tier) tag((w.tier.ultimate ? '终极 · ' : '') + '最高' + w.tier.cap + '元', tx0 + tw0 + 6, y + 18, '#ffd666', 10.5);
+      if (w.tier) tag('最高' + w.tier.cap + '元', tx0 + tw0 + 6, y + 18, '#ffd666', 10.5);
       c.lines.forEach((l, i) => text(l, A.x + 14, y + 42 + i * 21, 15, '#fff', 'left', 'bold'));
       const dk = 'del_' + w.id, conf = confirmKey === dk && confirmT > 0;
       text(conf ? '确认删除？' : '删除', A.x + A.w - 14, y + 18, 12.5, conf ? '#ff8a8a' : 'rgba(255,255,255,0.6)', 'right', 'bold');
@@ -1392,25 +1392,25 @@ function drawWall() {
   dim(0.72); const p = panelRect(true);
   addHit(0, 0, W, H, () => {}); drawPanel(p, '许愿墙'); addHit(p.x, p.y, p.w, p.h, () => {});
   closeX(p.x + p.w - 26, p.y + 28, () => { modal = 'wish'; });
-  // 顶部「本周幸运儿」卡片
+  // 顶部「本月幸运儿」卡片
   const picks = (wallData && wallData.picks) || [], RH = 30;
   const bx = p.x + 12, bw = p.w - 24, by = p.y + 52, bh = 34 + Math.max(1, picks.length) * RH + 4;
   const g = ctx.createLinearGradient(bx, by, bx + bw, by + bh); g.addColorStop(0, 'rgba(255,214,102,0.34)'); g.addColorStop(1, 'rgba(160,110,255,0.22)');
   rr(bx, by, bw, bh, 16); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#ffd666'; ctx.lineWidth = 1.4; ctx.stroke();
-  text('本周幸运儿', bx + 14, by + 18, 13, '#ffd666', 'left', 'bold');
+  text('本月幸运儿', bx + 14, by + 18, 13, '#ffd666', 'left', 'bold');
   text('免单券由' + WCFG.organizer + '出资', bx + bw - 14, by + 18, 11, 'rgba(255,255,255,0.65)', 'right');
-  if (!picks.length) text('本周幸运儿还没揭晓，敬请期待', bx + bw / 2, by + 34 + RH / 2, 14, 'rgba(255,255,255,0.8)', 'center', 'bold');
+  if (!picks.length) text('本月幸运儿还没揭晓，敬请期待', bx + bw / 2, by + 34 + RH / 2, 14, 'rgba(255,255,255,0.8)', 'center', 'bold');
   picks.forEach((pk, i) => {   // 每档一行：档位 + 头像 + 昵称 + 心愿
     const ry0 = by + 34 + i * RH + RH / 2, tt = pk.winner.tier || {};
-    font(11, 'bold'); const lbl = tt.ultimate ? '终极·本季' : tt.cap + '元'; const lw = Math.max(44, ctx.measureText(lbl).width + 12);
-    rr(bx + 10, ry0 - 10, lw, 20, 10); ctx.fillStyle = tt.ultimate ? 'rgba(255,120,190,0.95)' : 'rgba(255,214,102,0.92)'; ctx.fill(); text(lbl, bx + 10 + lw / 2, ry0 + 0.5, 11, tt.ultimate ? '#fff' : '#4a2c00', 'center', 'bold');
+    font(11, 'bold'); const lbl = tt.cap + '元'; const lw = Math.max(44, ctx.measureText(lbl).width + 12);
+    rr(bx + 10, ry0 - 10, lw, 20, 10); ctx.fillStyle = 'rgba(255,214,102,0.92)'; ctx.fill(); text(lbl, bx + 10 + lw / 2, ry0 + 0.5, 11, '#4a2c00', 'center', 'bold');
     drawAvatarImg(pk.winner.avatar || 0, bx + lw + 26, ry0, 11);
     const nm = pk.winner.name + (pk.isMe ? '（你）' : ''); font(12.5, 'bold'); const nw = Math.min(ctx.measureText(nm).width, 96);
     text(wrapLines(nm, 96, 12.5, 'bold', 1)[0], bx + lw + 42, ry0, 12.5, '#fff', 'left', 'bold');
     text(wrapLines('「' + pk.winner.text + '」', bw - (lw + 42 + nw + 22), 12, '', 1)[0], bx + lw + 48 + nw, ry0, 12, 'rgba(255,240,210,0.9)', 'left');
   });
   const ry = by + bh + 16;
-  text('每档每周随机挑选一位幸运儿 · 终极心愿每季度一位', bx + 2, ry, 11.5, 'rgba(255,224,150,0.85)', 'left');
+  text('每月随机挑选幸运儿 · ' + drawTimeText() + '揭晓', bx + 2, ry, 11.5, 'rgba(255,224,150,0.85)', 'left');
   text('活动规则 ›', bx + bw - 2, ry, 12, 'rgba(160,210,255,0.95)', 'right', 'bold');
   addHit(bx + bw - 90, ry - 14, 92, 28, () => openRules('wall'), true);
   const A = listArea(p, by + bh + 34 - p.y);
@@ -1449,21 +1449,22 @@ function likeWish(w) {
   Cloud.wish({ action: 'like', id: w.id });
 }
 function reportWish(w) { Cloud.wish({ action: 'report', id: w.id, reason: '玩家举报' }); toast('已举报，我们会尽快核实'); }
+function drawTimeText() { const d = (GC.draw && GC.draw.day) || 1, h = (GC.draw && GC.draw.hour != null) ? GC.draw.hour : 20; return '每月 ' + d + ' 日 ' + h + ':00'; }
 const RULES = () => [
-  ['活动名称', '数流星 · 许愿墙「每周幸运儿」'],
+  ['活动名称', '数流星 · 许愿墙「每月幸运儿」'],
   ['主办与出资', '本活动由' + WCFG.organizer + '主办，全部奖品由' + WCFG.organizer + '出资。'],
-  ['参与方式', '在游戏中数流星，到达 909、1909、2909、3909、4909 颗，之后每 +1000 颗（5909、6909…）各获得一次许愿机会；到达 19999 颗另得一次「终极心愿」机会（没用的机会会累积）。许愿时勾选「公开到许愿墙」，愿望通过内容审核后展示在许愿墙，即参与当周挑选。免费参与，无需付费，无需分享。'],
-  ['挑选方式', '每个档位一个奖池。20、50、100、150、200 元 5 个档位：每周（北京时间周一 0:00 至周日 24:00 为一期）结束后，每档各随机挑选一位幸运儿，每周共 5 位。19999 颗「终极心愿」单独一个奖池，每季度（北京时间自然季度）结束后随机挑选一位。由系统从当期已通过审核的公开愿望中挑选：每位玩家在每个奖池每期只算一条，使用加密安全随机数，挑选记录（参与名单、随机结果、时间）留档备查。工作人员只做内容审核与反作弊处理，不能指定人选。'],
+  ['参与方式', '在游戏中数流星，到达 999、3999、6999、9999 颗各获得一次许愿机会，共 4 次（没用的机会会累积；9999 颗之后暂不再增加）。许愿时勾选「公开到许愿墙」，愿望通过内容审核后展示在许愿墙，即参与当月挑选。免费参与，无需付费，无需分享。'],
+  ['挑选方式', '每月随机挑选幸运儿。共 4 个档位，每档一个奖池：20 元、150 元、300 元、450 元。' + drawTimeText() + '（北京时间）开奖，每档各随机挑选一位，每月共 4 位。一期为上次开奖至本次开奖之间。由系统从当期已通过审核的公开愿望中挑选：每位玩家在每个奖池每期只算一条，使用加密安全随机数，挑选记录（参与名单、随机结果、时间）留档备查。工作人员只做内容审核与反作弊处理，不能指定人选。'],
   ['奖品档位', 'TIERS'],
-  ['奖品说明', '奖品为免单券（在合作商家消费时抵扣），不是现金，不可提现、不可转让。幸运儿的奖品为其当选心愿的档位上限，单次奖品最高不超过 10000 元。「终极心愿」由玩家写下想要的物品，以不超过 10000 元的等值免单券或实物兑现。'],
-  ['结果公布', '结果展示在许愿墙顶部「本周幸运儿」，并在当选玩家的背包和愿望瓶内通知。'],
-  ['参与资格', '所有玩家均可参与；同一玩家 30 天内最多当选一次（含不同档位、终极心愿）。未满 18 周岁的玩家需在监护人同意下领取奖品。'],
+  ['奖品说明', '奖品为免单券（在合作商家消费时抵扣），不是现金，不可提现、不可转让。幸运儿奖品为当选心愿的档位上限，单次最高 450 元；每月 4 位幸运儿奖品合计不超过 ' + Wish.MONTHLY_CAP + ' 元。'],
+  ['结果公布', '结果展示在许愿墙顶部「本月幸运儿」，并在当选玩家的背包和愿望瓶内通知。'],
+  ['参与资格', '所有玩家均可参与；同一玩家 30 天内最多当选一次（含不同档位）。未满 18 周岁的玩家需在监护人同意下领取奖品。'],
   ['公平与反作弊', '每秒超过 8 次的点击不计数；服务器按当前流星频率校验计数增长，异常账号会被标记并暂停参与，经人工复核后恢复或取消资格。'],
   ['内容规范', '愿望须文明、真实，不得包含违法违规、广告营销、他人隐私等内容。违规或经举报核实的愿望将被移出许愿墙，且不参与挑选。'],
   ['隐私说明', '公开的愿望会展示你的游戏昵称、头像和狗狗名字。不想公开可取消勾选，或随时在愿望瓶里删除。'],
   ['其他', '本活动最终解释以' + WCFG.organizer + '发布的活动规则为准。']
 ];
-const TIER_ROWS = [['909 颗', '约 45.5 小时', '20 元 · 每周'], ['1909 颗', '约 95.5 小时', '50 元 · 每周'], ['2909 颗', '约 145.5 小时', '100 元 · 每周'], ['3909 颗', '约 195.5 小时', '150 元 · 每周'], ['4909 颗起每 +1000', '约 245.5 小时', '200 元 · 每周'], ['19999 颗 终极心愿', '约 1000 小时', '10000 元 · 每季度']];
+const TIER_ROWS = [['999 颗', '约 50 小时', '20 元 · 每月 1 位'], ['3999 颗', '约 200 小时', '150 元 · 每月 1 位'], ['6999 颗', '约 350 小时', '300 元 · 每月 1 位'], ['9999 颗', '约 500 小时', '450 元 · 每月 1 位']];
 function drawRules() {
   dim(0.74); const p = panelRect(true);
   addHit(0, 0, W, H, () => {}); drawPanel(p, '活动规则'); addHit(p.x, p.y, p.w, p.h, () => {});

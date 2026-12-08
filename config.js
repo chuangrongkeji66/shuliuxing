@@ -43,10 +43,9 @@ module.exports = {
     { id: 'husky', name: '哈士奇', defaultName: '二哈' }
   ],
   DOG_HELPER: { intervalSec: [30, 60], enabled: true },   // 每 30–60 秒（活跃游戏时间）狗狗跳起来接住一颗低空普通流星 +1；从不接券流星
-  // 许愿墙 + 每周随机挑选一位幸运儿（v1.2）
+  // 许愿墙 + 每月随机挑选幸运儿（v1.2；开奖日在 gameconfig.js draw 远程配置）
   WISH: {
     publicDefault: true,          // 「公开到许愿墙」默认勾选，玩家可取消
-    periodDays: 7,                // 周期：7 = 每周（北京时间周一 0 点起算），可改成 14、30…
     prizeNote: '免单券由创融科技出资，非现金、不可提现',
     maxTapPerSec: 8,              // 防作弊：每秒超过 8 次的点击不计数
     organizer: '创融科技'

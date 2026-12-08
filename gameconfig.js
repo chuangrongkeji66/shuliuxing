@@ -13,6 +13,7 @@ const DEFAULTS = {
   dogIntervalSec: [900, 1200],    // 狗狗最多每 15–20 分钟接住「下一颗普通流星」（占用预算，不额外加流星）
   decorPerMin: 14,                // 纯装饰的背景小流星（不能点、不计数）
   maxTapPerSec: 8,                // 每秒超过 8 次的点击不计数
+  draw: { day: 1, hour: 20 },     // 每月开奖：每月 day 日 hour 点（北京时间），4 档各随机 1 位
   serverMarginPct: 25, serverMarginAbs: 6       // 服务端校验余量
 };
 function merge(base, over) {

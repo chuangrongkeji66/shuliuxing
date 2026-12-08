@@ -12,13 +12,13 @@ button{border:0;border-radius:14px;padding:6px 14px;margin:4px 6px 0 0;font-size
 .win{border-color:#ffc94d;background:#2a2a52}
 table{border-collapse:collapse}td{padding:3px 8px 3px 0}input{width:90px;background:#0d1838;color:#fff;border:1px solid #2c4287;border-radius:6px;padding:3px 6px}
 </style></head><body>
-<header><h1>数流星 · 运营后台（H5 演示）</h1><small>正式版对应云函数：wishAdmin（内容审核 / 异常账号）、luckyPick（每周定时随机挑选，后台只能补跑，不能指定人选）、game_config 文档（流星频率）。本页数据保存在本机浏览器，和同一浏览器里的 H5 试玩共享。</small></header>
+<header><h1>数流星 · 运营后台（H5 演示）</h1><small>正式版对应云函数：wishAdmin（内容审核 / 异常账号）、luckyPick（每月开奖日定时随机挑选，后台只能补跑，不能指定人选）、game_config 文档（流星频率）。本页数据保存在本机浏览器，和同一浏览器里的 H5 试玩共享。</small></header>
 <section><h2>远程参数（game_config）</h2><div class="meta">保存后，游戏每 10 分钟拉取一次（H5 里刷新页面立即生效）。服务端用同一份参数校验计数增长。</div>
 <table id="cfg"></table><button class="ok" id="saveCfg">保存参数</button><button class="no" id="resetCfg">恢复默认</button> <span class="meta" id="est"></span></section>
 <section><label><input type="checkbox" id="auto" style="width:auto"> 演示：玩家公开的愿望 1.5 秒后自动通过审核</label></section>
 <section><h2>待审核 / 被举报下墙</h2><div id="pending"></div></section>
 <section><h2>异常账号</h2><div id="flags"></div></section>
-<section><h2>随机挑选（一档一个奖池）</h2><div class="meta">909/1909/2909/3909/4909+ 颗对应 20/50/100/150/200 元 5 个奖池，每周各挑 1 位；终极心愿（19999 颗，10000 元）每季度挑 1 位。参与条目：本期已通过审核的公开愿望，每位玩家每池 1 条；排除异常账号和 30 天内已当选的玩家（同一人不会同时中两个池）；用加密安全随机数挑选并留档。后台不能指定人选。</div><div id="latest"></div><button class="run" id="run">补跑本周 5 个奖池（演示）</button><button class="run" id="runQ">补跑本季度终极心愿（演示）</button></section>
+<section><h2>每月随机挑选幸运儿（一档一个奖池）</h2><div class="meta">999 / 3999 / 6999 / 9999 颗 → 20 / 150 / 300 / 450 元 4 个奖池，<span id="drawTxt">每月 1 日 20:00（北京时间）</span>开奖，每池每月 1 位，每月成本上限 920 元。9999 颗之后暂不再给许愿机会。参与条目：本期（上次开奖至本次开奖）已通过审核的公开愿望，每位玩家每池 1 条；排除异常账号和 30 天内已当选的玩家（同一人不会同时中两个池）；用加密安全随机数挑选并留档。后台不能指定人选。</div><div id="latest"></div><button class="run" id="run">补跑本月 4 个奖池（演示）</button></section>
 <script>
 (async function () {
   const ROOT = /\/preview\/[^/]*$/.test(location.pathname) ? '../' : './';
@@ -31,13 +31,13 @@ table{border-collapse:collapse}td{padding:3px 8px 3px 0}input{width:90px;backgro
   // 参数表
   const FIELDS = [['spawnIntervalSec.0', '普通流星间隔 最短(秒)'], ['spawnIntervalSec.1', '普通流星间隔 最长(秒)'], ['maxOnScreen', '同屏最多流星'], ['couponRatio', '券流星比例'],
     ['shower.size', '每日 20 点流星雨颗数'], ['shower.ratePerSec', '流星雨每秒颗数'],
-    ['dailyWindow.spawnMult', '20–21 点流星倍率'], ['shower.randomChance', '窗口外流星雨概率'], ['dailyWindow.couponRatio', '20–21 点券流星比例'], ['dogIntervalSec.0', '狗狗接流星 最短(秒，占预算)'], ['dogIntervalSec.1', '狗狗接流星 最长(秒)'], ['decorPerMin', '装饰小流星 每分钟'], ['maxTapPerSec', '每秒最多计数点击']];
+    ['dailyWindow.spawnMult', '20–21 点流星倍率'], ['shower.randomChance', '窗口外流星雨概率'], ['dailyWindow.couponRatio', '20–21 点券流星比例'], ['dogIntervalSec.0', '狗狗接流星 最短(秒，占预算)'], ['dogIntervalSec.1', '狗狗接流星 最长(秒)'], ['decorPerMin', '装饰小流星 每分钟'], ['maxTapPerSec', '每秒最多计数点击'], ['draw.day', '每月开奖日（1–28 日）'], ['draw.hour', '开奖时间（北京时间，点）']];
   const get = (o, p) => p.split('.').reduce((a, k) => a && a[k], o), set = (o, p, v) => { const ks = p.split('.'); let a = o; ks.slice(0, -1).forEach(k => { a[k] = Array.isArray(a[k]) ? a[k].slice() : Object.assign(Array.isArray(a[k]) ? [] : {}, a[k]); a = a[k]; }); a[ks[ks.length - 1]] = v; };
   function renderCfg() {
     const c = window.__GameCfgMerged();
     document.getElementById('cfg').innerHTML = FIELDS.map(f => `<tr><td>${f[1]}</td><td><input data-p="${f[0]}" value="${+(+get(c, f[0])).toFixed(4)}"></td></tr>`).join('');
-    const ph = G.perHour(c);
-    document.getElementById('est').textContent = `约 ${Math.round(ph)} 颗/小时（不含流星雨）→ 909 颗约 ${(Math.round(909 / ph * 2) / 2).toFixed(1)} 小时，4909 颗约 ${(Math.round(4909 / ph * 2) / 2).toFixed(1)} 小时，19999 颗约 ${Math.round(19999 / ph)} 小时；服务端 1 小时最多接受 +${G.growthCap(c, 3600)}`;
+    const ph = G.perHour(c); document.getElementById('drawTxt').textContent = '每月 ' + c.draw.day + ' 日 ' + c.draw.hour + ':00（北京时间）';
+    document.getElementById('est').textContent = `约 ${Math.round(ph)} 颗/小时（不含流星雨）→ ${WL.MILESTONES.map(m => m + ' 颗约 ' + Math.round(m / ph) + ' 小时').join('，')}；服务端 1 小时最多接受 +${G.growthCap(c, 3600)}`;
   }
   document.getElementById('saveCfg').onclick = () => {
     const c = window.__GameCfgMerged(), o = JSON.parse(JSON.stringify(c));
@@ -60,8 +60,7 @@ table{border-collapse:collapse}td{padding:3px 8px 3px 0}input{width:90px;backgro
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.id) await call('wishAdmin', { action: 'review', id: b.dataset.id, approve: b.dataset.a === '1' });
     if (b.dataset.unflag) { const fl = JSON.parse(localStorage.getItem('h5_cloud_flags') || '{}'); delete fl[b.dataset.unflag]; localStorage.setItem('h5_cloud_flags', JSON.stringify(fl)); }
-    if (b.id === 'run') { if (!confirm('补跑本周 5 个奖池？（演示：会覆盖本周演示记录）')) return; await call('luckyPick', { action: 'run', rerunDemo: true }); }
-    if (b.id === 'runQ') { if (!confirm('补跑本季度终极心愿？（演示）')) return; await call('luckyPick', { action: 'run', cadence: 'quarterly', rerunDemo: true }); }
+    if (b.id === 'run') { if (!confirm('补跑本月 4 个奖池？（演示：会覆盖本月演示记录）')) return; await call('luckyPick', { action: 'run', rerunDemo: true }); }
     render();
   });
   render();

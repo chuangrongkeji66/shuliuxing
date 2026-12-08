@@ -3,23 +3,23 @@
  *   checkText  ← 模拟 security.msgSecCheck（命中示例敏感词即不通过）
  *   wish       ← 玩家端：quota/add/list/delete/wall/like/report
  *   wishAdmin  ← 管理员审核：pending/review（admin.html 使用）
- *   luckyPick  ← 每周随机挑选幸运儿：run/latest（正式版由定时触发器运行；admin.html 只能「补跑」，不能指定人选）
+ *   luckyPick  ← 每月随机挑选幸运儿：run/latest（正式版由定时触发器运行；admin.html 只能「补跑」，不能指定人选）
  *   getConfig  ← 远程游戏参数（流星频率等），admin.html 可实时调
  * 示例好友的愿望是「演示自动通过审核」的；玩家自己的公开愿望进入「待审核」，在 admin.html 里通过（或勾选演示自动通过）。
  */
 window.makeH5CloudMock = function (WL, ME) {
   const RISKY = ['赌博', '暴力', '色情', '毒品', '诈骗', '代开发票'];
-  const K = 'h5_cloud_wishdb_v3', J = (k, v) => { try { const x = JSON.parse(localStorage.getItem(k)); return x == null ? v : x; } catch (e) { return v; } };
-  const CFG = { periodDays: 7 };
+  const K = 'h5_cloud_wishdb_v4', J = (k, v) => { try { const x = JSON.parse(localStorage.getItem(k)); return x == null ? v : x; } catch (e) { return v; } };
+  const CFG = () => Object.assign({ day: 1, hour: 20 }, (J('h5_cloud_game_config', {}) || {}).draw || {});   // 开奖日：每月 day 日 hour 点（北京时间）
   function randInt(n) { const a = new Uint32Array(1); const lim = Math.floor(4294967296 / n) * n; do { crypto.getRandomValues(a); } while (a[0] >= lim); return a[0] % n; }   // 无偏的加密安全随机数
   function seed() {
-    const now = Date.now(), p = WL.periodOf(now, CFG), t0 = Math.max(p.start + 3600e3, now - 3 * 86400e3);
+    const now = Date.now(), p = WL.monthOf(now, CFG()), t0 = Math.max(p.start + 3600e3, now - 3 * 86400e3);
     const F = [['示例·阿星', 2, '豆豆', 'shiba', '希望爸爸妈妈身体健康，天天开心', 23], ['示例·小雪', 6, '雪球', 'husky', '愿明年冬天能去看一次真的极光', 41],
       ['示例·北极熊', 3, '短腿', 'corgi', '考研上岸！', 17], ['示例·晚风', 8, '小柴', 'shiba', '希望奶奶的腿快点好起来', 35], ['示例·小满', 9, '二哈', 'husky', '想和好朋友一直做好朋友', 12]];
-    const tiers = [WL.tierFor(909), WL.tierFor(1909), WL.tierFor(2909), WL.tierFor(3909), WL.tierFor(5909)];
+    const tiers = [WL.tierFor(999), WL.tierFor(3999), WL.tierFor(6999), WL.tierFor(9999), WL.tierFor(999)];
     const wishes = F.map((f, i) => ({ tier: tiers[i], id: 'mock' + i, openid: 'friend' + i, text: f[4], createdAt: t0 + i * 3.1e6, visibility: 'public',
       wall: { status: 'approved', reviewedAt: t0 + i * 3.1e6 + 6e5, likes: f[5], reports: 0, demoAuto: true }, author: { name: f[0], avatar: f[1], dogName: f[2], dogBreed: f[3] } }));
-    const recs = WL.pickPools(wishes, p, randInt, { algorithm: 'crypto.getRandomValues（H5 演示）' }, 'weekly');
+    const recs = WL.pickPools(wishes, p, randInt, { algorithm: 'crypto.getRandomValues（H5 演示）' });
     return { used: 0, wishes, likes: {}, reports: [], records: recs };
   }
   const load = () => { let d = J(K, null); if (!d) { d = seed(); save(d); } return d; }, save = d => localStorage.setItem(K, JSON.stringify(d));
@@ -37,8 +37,8 @@ window.makeH5CloudMock = function (WL, ME) {
       if (a === 'delete') { db.wishes = db.wishes.filter(w => !(w.id === d.id && w.openid === ME)); save(db); return { ok: true }; }
       if (a === 'wall') {
         const all = db.records.slice().sort((x, y) => y.createdAt - x.createdAt);
-        const lastWeek = (all.find(r => r.pool !== 'ultimate') || {}).period, ult = all.find(r => r.pool === 'ultimate' && r.winner);
-        const picks = all.filter(r => r.period === lastWeek && r.winner && r.pool !== 'ultimate').concat(ult ? [ult] : []).map(r => ({ pool: r.pool, poolName: r.poolName, period: r.period, prize: r.prize, isMe: r.winner.openid === ME,
+        const lastMonth = (all[0] || {}).period;
+        const picks = all.filter(r => r.period === lastMonth && r.winner).map(r => ({ pool: r.pool, poolName: r.poolName, period: r.period, prize: r.prize, isMe: r.winner.openid === ME,
           winner: { name: r.winner.name, avatar: r.winner.avatar, dogName: r.winner.dogName, text: r.winner.text, tier: r.winner.tier } }));
         return { ok: true, wishes: db.wishes.filter(w => w.visibility === 'public' && w.wall.status === 'approved').sort((x, y) => y.createdAt - x.createdAt)
           .map(w => Object.assign(pub(w), { liked: !!db.likes[w.id + '_' + ME] })), picks };
@@ -74,16 +74,16 @@ window.makeH5CloudMock = function (WL, ME) {
       if (d.action === 'review') { const w = db.wishes.find(x => x.id === d.id); if (!w) return { ok: false }; w.wall.status = d.approve ? 'approved' : 'rejected'; w.wall.reviewedAt = Date.now(); save(db); return { ok: true }; }
       return { ok: false };
     },
-    luckyPick(d) {   // 随机挑选：一档一个奖池（5 个周池 + 终极心愿季度池）；只在已通过审核的公开愿望里，每位玩家每池 1 条；排除被标记账号、30 天内已当选的玩家
+    luckyPick(d) {   // 每月随机挑选：一档一个奖池（4 个月池）；只在已通过审核的公开愿望里，每位玩家每池 1 条；排除被标记账号、30 天内已当选的玩家
       const db = load();
-      if (d.action === 'latest') return { ok: true, records: db.records.slice().sort((x, y) => y.createdAt - x.createdAt).slice(0, 6) };
+      if (d.action === 'latest') return { ok: true, records: db.records.slice().sort((x, y) => y.createdAt - x.createdAt).slice(0, 8) };
       if (d.action === 'run') {
-        const cad = d.cadence || 'weekly', per = cad === 'quarterly' ? WL.quarterOf(d.periodTs || Date.now()) : WL.periodOf(d.periodTs || Date.now(), CFG);
+        const per = WL.monthOf(d.periodTs || Date.now(), CFG());   // 演示：直接对「本月这一期」补跑（正式版对已到开奖时刻的上一期）
         const old = db.records.filter(r => r.period === per.key);
         if (old.length && !d.rerunDemo) return { ok: true, records: old, already: true };
         const recent = {}; db.records.filter(r => r.period !== per.key && r.winner).forEach(r => { recent[r.winner.openid] = r.createdAt; });
         const flagged = J('h5_cloud_flags', {});
-        const out = WL.pickPools(db.wishes, per, randInt, { flagged, recentWinners: recent, algorithm: 'crypto.getRandomValues（H5 演示）' }, cad);
+        const out = WL.pickPools(db.wishes, per, randInt, { flagged, recentWinners: recent, algorithm: 'crypto.getRandomValues（H5 演示）' });
         db.records = db.records.filter(x => x.period !== per.key).concat(out); save(db); return { ok: true, records: out };
       }
       return { ok: false };
