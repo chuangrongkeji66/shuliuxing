@@ -43,6 +43,14 @@ module.exports = {
     { id: 'husky', name: '哈士奇', defaultName: '二哈' }
   ],
   DOG_HELPER: { intervalSec: [30, 60], enabled: true },   // 每 30–60 秒（活跃游戏时间）狗狗跳起来接住一颗低空普通流星 +1；从不接券流星
+  // 许愿墙 + 每周随机挑选一位幸运儿（v1.2）
+  WISH: {
+    publicDefault: true,          // 「公开到许愿墙」默认勾选，玩家可取消
+    periodDays: 7,                // 周期：7 = 每周（北京时间周一 0 点起算），可改成 14、30…
+    prizeNote: '免单券由创融科技出资，非现金、不可提现',
+    maxTapPerSec: 8,              // 防作弊：每秒超过 8 次的点击不计数
+    organizer: '创融科技'
+  },
   PRIVACY_VERSION: 1,          // 隐私文案版本；升级后会重新征求同意
   // 昵称本地敏感词（仅作第一道过滤；正式检测由云函数 checkText 调用 security.msgSecCheck 完成）
   BAD_WORDS: ['客服', '官方', '管理员', '微信', '傻逼', '操你', '妈的'],

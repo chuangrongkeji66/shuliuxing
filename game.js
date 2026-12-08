@@ -96,6 +96,7 @@ function silentLogin() {
         session.code = r && r.code; save(KEY.session, { code: session.code, at: Date.now() });
         // 正式版：把 code 交给云函数 login（或自有后端 code2Session）换 openid；离线原型只记录
         Cloud.login().then(res => { if (res && res.openid) session.openid = res.openid; });
+        setTimeout(() => { try { wishSync(); } catch (e) {} }, 0);
       },
       fail: () => {}
     });
@@ -166,25 +167,55 @@ function startFlow() { // 首次启动顺序：选角色 → 隐私保护提示�
   modal = null;
 }
 
+// ---------------- 远程参数（gameconfig.js：云数据库 game_config，启动时 + 每 10 分钟拉取，失败用本地缓存/默认值）----------------
+const GameCfg = require('./gameconfig.js');
+let GC = GameCfg.merge(GameCfg.DEFAULTS, load('meteor_game_config', null));
+function refreshConfig() {
+  Cloud.getConfig().then(r => { if (r && r.ok && r.config) { GC = GameCfg.merge(GameCfg.DEFAULTS, r.config); save('meteor_game_config', r.config); } });
+}
+refreshConfig(); setInterval(refreshConfig, 10 * 60 * 1000);
+
 // ---------------- 流星雨 ----------------
-const SH = config.SHOWER;
 const shower = { on: false, left: 0, dir: 1, ang: 40, coupons: 0, next: 0, banner: 0 };
 function inDailyWindow() {
-  const w = SH.dailyWindow; if (!w) return false;
-  const d = new Date(Date.now() + w.tzOffsetHours * 3600000);
+  const w = GC.dailyWindow; if (!w) return false;
+  const d = new Date(Date.now() + 8 * 3600000);   // 北京时间
   const hh = d.getUTCHours() + d.getUTCMinutes() / 60;
   return hh >= w.startHour && hh < w.endHour;
 }
 function scheduleShower(first) {
-  const iv = inDailyWindow() ? SH.dailyIntervalSec : SH.randomIntervalSec;
+  const iv = inDailyWindow() && GC.dailyWindow.showerIntervalSec ? GC.dailyWindow.showerIntervalSec : GC.shower.intervalSec;
   shower.next = playTime + (first && inDailyWindow() ? 8 : rand(iv[0], iv[1]));
 }
 function startShower() {
-  shower.on = true; shower.left = SH.durationSec; shower.dir = Math.random() < 0.5 ? 1 : -1;
+  if (Math.random() > (inDailyWindow() ? 1 : GC.shower.chance)) { scheduleShower(); return; }   // 掷骰：这一轮不来
+  shower.on = true; shower.left = GC.shower.size; shower.dir = Math.random() < 0.5 ? 1 : -1;
   shower.ang = rand(32, 52); shower.coupons = 0; shower.banner = 0; shower.spawnT = 0;
   audio.play('whoosh');
 }
 scheduleShower(true);
+// 纯装饰的背景小流星：又细又淡、不能点、不计数，让天空保持「活着」
+let decor = [], decorT = 1;
+function updateDecor(dt) {
+  decorT -= dt;
+  if (decorT <= 0) {
+    decorT = rand(0.4, 1.6) * 60 / Math.max(1, GC.decorPerMin);
+    const dir = Math.random() < 0.5 ? 1 : -1, ang = rand(20, 50) * Math.PI / 180, sp = rand(320, 520);
+    decor.push({ x: rand(0.05, 0.95) * W, y: rand(0.03, 0.42) * H, vx: dir * Math.cos(ang) * sp, vy: Math.sin(ang) * sp, len: rand(28, 60), life: rand(0.35, 0.7), age: 0 });
+  }
+  for (const d of decor) { d.age += dt; d.x += d.vx * dt; d.y += d.vy * dt; }
+  decor = decor.filter(d => d.age < d.life);
+}
+function drawDecor() {
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  for (const d of decor) {
+    const k = Math.sin(Math.PI * d.age / d.life), sp = Math.hypot(d.vx, d.vy);
+    const tx = d.x - d.vx / sp * d.len, ty = d.y - d.vy / sp * d.len;
+    const g = ctx.createLinearGradient(d.x, d.y, tx, ty); g.addColorStop(0, 'rgba(220,235,255,' + (0.55 * k) + ')'); g.addColorStop(1, 'rgba(220,235,255,0)');
+    ctx.strokeStyle = g; ctx.lineWidth = 1.1; ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.lineTo(tx, ty); ctx.stroke();
+  }
+  ctx.restore();
+}
 
 // ---------------- 流星 ----------------
 function hasActiveCoupons() {
@@ -213,18 +244,17 @@ function nextIsCoupon() {
   if (meteors.some(m => m.coupon)) return false;
   if (shower.on && shower.coupons >= 1) return false;
   sinceCoupon++;
-  const cr = inDailyWindow() ? config.COUPON_RATE.dailyWindow : config.COUPON_RATE.normal;
-  if (Math.random() < cr.p || sinceCoupon >= cr.pity) { sinceCoupon = 0; if (shower.on) shower.coupons++; return true; }
+  const win = inDailyWindow(), p = win ? GC.dailyWindow.couponRatio : GC.couponRatio, pity = win ? GC.dailyWindow.couponPity : GC.couponPity;
+  if (Math.random() < p || sinceCoupon >= pity) { sinceCoupon = 0; if (shower.on) shower.coupons++; return true; }
   return false;
 }
 
 function updateMeteors(dt) {
   if (shower.on) {
-    shower.left -= dt; shower.banner += dt;
-    shower.spawnT -= dt;
-    while (shower.spawnT <= 0) {
-      shower.spawnT += rand(0.09, 0.2);
-      if (meteors.length < 26) spawnMeteor({ dir: shower.dir, ang: shower.ang + rand(-5, 5), speed: rand(200, 320), small: true, quiet: true, coupon: nextIsCoupon() });
+    shower.banner += dt; shower.spawnT -= dt;
+    while (shower.spawnT <= 0 && shower.left > 0) {   // 一场 size 颗，约每秒 ratePerSec 颗
+      shower.spawnT += rand(0.6, 1.4) / Math.max(0.1, GC.shower.ratePerSec); shower.left--;
+      spawnMeteor({ dir: shower.dir, ang: shower.ang + rand(-5, 5), speed: rand(200, 320), small: true, quiet: true, coupon: nextIsCoupon() });
     }
     if (shower.left <= 0) { shower.on = false; shower.bannerOut = 1.2; scheduleShower(); }
   } else {
@@ -232,8 +262,9 @@ function updateMeteors(dt) {
     if (playTime >= shower.next) startShower();
     nextSpawn -= dt;
     if (nextSpawn <= 0) {
-      nextSpawn = rand(0.7, 1.5);
-      if (meteors.length < 8) spawnMeteor({ coupon: nextIsCoupon() });
+      const iv = GC.spawnIntervalSec, mult = inDailyWindow() ? Math.max(1, GC.dailyWindow.spawnMult || 1) : 1;
+      nextSpawn = rand(iv[0], iv[1]) / mult;
+      if (meteors.length < GC.maxOnScreen) spawnMeteor({ coupon: nextIsCoupon() });
     }
   }
   for (const m of meteors) {
@@ -279,10 +310,14 @@ function hitMeteor(px, py) {
   }
   return best;
 }
+let tapTimes = [];
 function catchMeteor(m) {
+  const now = Date.now(); tapTimes = tapTimes.filter(x => now - x < 1000);
+  if (tapTimes.length >= GC.maxTapPerSec) return;   // 防作弊：超过人手速率（默认每秒 8 次）的点击不计数
+  tapTimes.push(now);
   m.dead = true; lookAt(m.x);
   burst(m.x, m.y, m.coupon);
-  total++; bump = 1; save(KEY.total, total); dirtySync = true;
+  total++; bump = 1; save(KEY.total, total); dirtySync = true; onTotalChanged();
   popups.push({ x: m.x, y: m.y, t: 0, txt: '+1', gold: m.coupon });
   try { wx.vibrateShort && wx.vibrateShort({ type: 'light' }); } catch (e) {}
   if (m.coupon) {
@@ -384,7 +419,7 @@ function drawCharacterAt(kind, cx, gy, hc, tt, tiltA) {
   ctx.restore();
 }
 const dogFx = { ear: 0, wag: 0, jump: -1, target: null, nextCatch: 0, paws: [] };
-function scheduleDogCatch() { const r = config.DOG_HELPER.intervalSec; dogFx.nextCatch = playTime + rand(r[0], r[1]); }
+function scheduleDogCatch() { const r = (typeof GC !== 'undefined' && GC.dogIntervalSec) || config.DOG_HELPER.intervalSec; dogFx.nextCatch = playTime + rand(r[0], r[1]); }
 scheduleDogCatch();
 function dogPos() { const hc = charHeight(); return { x: land.peakX + hc * 0.2, y: land.peakY + 4, h: hc * 0.42 }; }
 function drawDogAt(breed, x, gy, h, tt, fx) {
@@ -427,7 +462,7 @@ function updateDog(dt) {
     dogFx.jump += dt / 0.66;
     if (dogFx.target && dogFx.jump >= 0.5) { // 空中接住
       const t2 = dogFx.target; t2.dead = true; dogFx.target = null;
-      total++; bump = 1; save(KEY.total, total); dirtySync = true; dogFx.wag = 2.2;
+      total++; bump = 1; save(KEY.total, total); dirtySync = true; dogFx.wag = 2.2; onTotalChanged();
       for (let i = 0; i < 7; i++) { const a = -Math.PI / 2 + rand(-1.3, 1.3), s = rand(30, 80); dogFx.paws.push({ x: P.x, y: P.y - P.h * 2.1, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1, rot: rand(-0.6, 0.6), s: rand(3.2, 5) }); }
       audio.play('sparkle'); scheduleDogCatch();
     }
@@ -450,8 +485,10 @@ function drawCharacter() {
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; for (const p of dogFx.paws) drawPaw(p.x, p.y, p.s, p.rot, Math.min(1, p.life * 1.5)); ctx.restore(); ctx.globalAlpha = 1;
 }
 
-function iconBtn(cx, cy, w, h, label, kind, onTap, badge) {
-  const x = cx - w / 2, y = cy - h / 2;
+function iconBtn(cx, cy, w, h, label, kind, onTap, badge, opt) {
+  const x = cx - w / 2, y = cy - h / 2; opt = opt || {};
+  if (opt.glow) { const k = 0.5 + 0.5 * Math.sin(t * 5); ctx.save(); ctx.shadowColor = 'rgba(255,220,120,' + (0.6 + 0.4 * k) + ')'; ctx.shadowBlur = 16 + 10 * k; rr(x, y, w, h, 16); ctx.fillStyle = 'rgba(255,214,102,' + (0.35 + 0.25 * k) + ')'; ctx.fill(); ctx.restore(); }
+  ctx.save(); if (opt.dim) ctx.globalAlpha = 0.55;
   const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, 'rgba(24,40,86,0.78)'); g.addColorStop(1, 'rgba(10,20,50,0.82)');
   rr(x, y, w, h, 16); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = 'rgba(190,225,255,0.42)'; ctx.lineWidth = 1; ctx.stroke();
   const ix = cx, iy = y + 20;
@@ -464,12 +501,16 @@ function iconBtn(cx, cy, w, h, label, kind, onTap, badge) {
   } else if (kind === 'char') {
     ctx.beginPath(); ctx.arc(ix, iy - 3, 5.5, 0, 6.283); ctx.stroke();
     ctx.beginPath(); ctx.arc(ix, iy + 11, 9, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+  } else if (kind === 'wish') {   // 星星 + 小光点
+    ctx.beginPath(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 4.2 : 10, a = -Math.PI / 2 + i * Math.PI / 5; ctx.lineTo(ix - 2 + Math.cos(a) * r, iy + 2 + Math.sin(a) * r); } ctx.closePath(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(ix + 10, iy - 8, 1.8, 0, 6.283); ctx.fill(); ctx.beginPath(); ctx.arc(ix + 12, iy + 2, 1.2, 0, 6.283); ctx.fill();
   } else if (kind === 'share') {
     ctx.beginPath(); ctx.arc(ix - 8, iy + 1, 3.2, 0, 6.283); ctx.arc(ix + 8, iy - 6, 3.2, 0, 6.283); ctx.arc(ix + 8, iy + 8, 3.2, 0, 6.283); ctx.fill();
     ctx.beginPath(); ctx.moveTo(ix - 8, iy + 1); ctx.lineTo(ix + 8, iy - 6); ctx.moveTo(ix - 8, iy + 1); ctx.lineTo(ix + 8, iy + 8); ctx.stroke();
   }
   ctx.restore();
   text(label, cx, y + h - 13, 12, '#ffffff', 'center', 'bold');
+  ctx.restore();
   if (badge) {
     const bw = 18 + (String(badge).length - 1) * 6;
     rr(x + w - bw + 4, y - 6, bw, 17, 8.5); ctx.fillStyle = '#ff5a5f'; ctx.fill();
@@ -507,15 +548,15 @@ function drawHud() {
   ctx.strokeStyle = '#ffd666'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(ax, ay, ar, 0, 6.283); ctx.stroke();
   addHit(ax - ar, ay - ph / 2, pw + ar, ph, () => editProfile(), true);
 
-  // 底部按钮行
-  const bw = Math.min(76, (W - 28 - 24) / 4), bh2 = 56, gap = 8, rowW = bw * 4 + gap * 3;
+  // 底部按钮行（5 个：背包 / 排行榜 / 许愿 / 换角色 / 分享，分享稍窄）
+  const gap = 7, bw = Math.min(70, (W - 24 - gap * 4) / 4.75), sw2 = bw * 0.75, bh2 = 56, rowW = bw * 4 + sw2 + gap * 4;
   const cy = H - safeBottom - 14 - bh2 / 2; let cx = W / 2 - rowW / 2 + bw / 2;
-  const bagN = bag.filter(c => statusOf(c) === 'unused').length;
+  const bagN = bag.filter(c => statusOf(c) === 'unused').length, wl = wq().left;
   iconBtn(cx, cy, bw, bh2, '背包', 'bag', () => { bagScroll = 0; detailUid = null; openModal('bag'); }, bagN || 0); cx += bw + gap;
   iconBtn(cx, cy, bw, bh2, '排行榜', 'rank', () => openRank(), 0); cx += bw + gap;
-  iconBtn(cx, cy, bw, bh2, '换角色', 'char', () => { pickFirst = false; openModal('pick'); }, 0); cx += bw + gap;
-  iconBtn(cx, cy, bw, bh2, '分享', 'share', () => shareGame(), 0);
-
+  iconBtn(cx, cy, bw, bh2, '许愿', 'wish', () => openWish(), wl || 0, { dim: wl <= 0, glow: wishGlow > 0 }); cx += bw + gap;
+  iconBtn(cx, cy, bw, bh2, '换角色', 'char', () => { pickFirst = false; openModal('pick'); }, 0); cx += bw / 2 + gap + sw2 / 2;
+  iconBtn(cx, cy, sw2, bh2, '分享', 'share', () => shareGame(), 0);
 }
 
 function shareGame() {
@@ -719,9 +760,9 @@ function showKb(target) {
   try { wx.showKeyboard({ defaultValue: pf.kb === 'dog' ? pf.dogName : pf.name, maxLength: pf.kb === 'dog' ? 8 : 12, multiple: false, confirmHold: false, confirmType: 'done' }); } catch (e) {}
 }
 try {
-  wx.onKeyboardInput && wx.onKeyboardInput(r => { if (modal === 'profile') { if (pf.kb === 'dog') pf.dogName = (r && r.value) || ''; else pf.name = (r && r.value) || ''; } });
-  wx.onKeyboardConfirm && wx.onKeyboardConfirm(r => { if (modal === 'profile') { if (pf.kb === 'dog') pf.dogName = (r && r.value) || pf.dogName; else pf.name = (r && r.value) || pf.name; hideKb(); } });
-  wx.onKeyboardComplete && wx.onKeyboardComplete(() => { pf.editing = false; });
+  wx.onKeyboardInput && wx.onKeyboardInput(r => { if (modal === 'wish') { wf.text = (r && r.value) || ''; return; } if (modal === 'profile') { if (pf.kb === 'dog') pf.dogName = (r && r.value) || ''; else pf.name = (r && r.value) || ''; } });
+  wx.onKeyboardConfirm && wx.onKeyboardConfirm(r => { if (modal === 'wish') { wf.text = (r && r.value) || wf.text; hideWishKb(); return; } if (modal === 'profile') { if (pf.kb === 'dog') pf.dogName = (r && r.value) || pf.dogName; else pf.name = (r && r.value) || pf.name; hideKb(); } });
+  wx.onKeyboardComplete && wx.onKeyboardComplete(() => { pf.editing = false; wf.editing = false; });
 } catch (e) {}
 
 function validName(n) {
@@ -798,7 +839,7 @@ function drawProfile() {
   text(shown + (pf.editing && pf.kb === 'name' && Math.floor(t * 2) % 2 === 0 ? '|' : ''), fx + 14, y + fh / 2 + 1, 17, pf.name ? '#fff' : 'rgba(255,255,255,0.45)', 'left', pf.name ? 'bold' : '');
   addHit(fx, y, fw - dw - 8, fh, () => showKb('name'), true);
   rr(fx + fw - dw, y, dw, fh, 14); ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.stroke();
-  text('随机', fx + fw - dw / 2, y + fh / 2 + 1, 15, '#fff', 'center', 'bold');
+  text('换一个', fx + fw - dw / 2, y + fh / 2 + 1, 15, '#fff', 'center', 'bold');
   addHit(fx + fw - dw, y, dw, fh, () => { pf.name = RANDOM_NAMES[Math.floor(Math.random() * RANDOM_NAMES.length)]; if (pf.editing) hideKb(); }, true);
   y += fh + 16;
   text('昵称 2–12 个字，会显示在计数器和好友排行榜', cx, y, 12, 'rgba(255,255,255,0.55)', 'center'); y += small ? 14 : 18;
@@ -942,8 +983,19 @@ function drawBag() {
   drawPanel(p, '我的背包');
   addHit(p.x, p.y, p.w, p.h, () => {});
   closeX(p.x + p.w - 26, p.y + 28, () => { modal = null; });
+  // 愿望瓶入口（左上）+ 幸运儿通知
+  rr(p.x + 14, p.y + 16, 66, 26, 13); ctx.fillStyle = 'rgba(255,214,102,0.16)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,214,102,0.6)'; ctx.lineWidth = 1; ctx.stroke();
+  text('愿望瓶', p.x + 47, p.y + 29.5, 12, '#ffe9a8', 'center', 'bold');
+  addHit(p.x + 8, p.y + 10, 78, 38, () => openBottle('bag'), true);
+  if (wishSt.myWin && wishSt.winSeen !== wishSt.myWin.period) { ctx.fillStyle = '#ff5a5f'; ctx.beginPath(); ctx.arc(p.x + 78, p.y + 18, 4.5, 0, 6.283); ctx.fill(); }
   text((bag.length ? '共 ' + bag.length + ' 张 · 点击查看券码' : '') + (dog.name ? (bag.length ? ' · ' : '') + dog.name + '陪你一起收集' : ''), p.x + p.w / 2, p.y + 52, 12, 'rgba(255,255,255,0.6)', 'center');
-  const ax = p.x + 12, ay = p.y + 68, aw = p.w - 24, ah = p.h - 68 - 14;
+  let ay0 = 68;
+  if (wishSt.myWin) {
+    rr(p.x + 12, p.y + 66, p.w - 24, 34, 12); ctx.fillStyle = 'rgba(255,214,102,0.2)'; ctx.fill(); ctx.strokeStyle = '#ffd666'; ctx.lineWidth = 1; ctx.stroke();
+    text('你的愿望被选为本周幸运儿 · 去愿望瓶查看 ›', p.x + p.w / 2, p.y + 83, 13, '#ffd666', 'center', 'bold');
+    addHit(p.x + 12, p.y + 66, p.w - 24, 34, () => openBottle('bag'), true); ay0 = 110;
+  }
+  const ax = p.x + 12, ay = p.y + ay0, aw = p.w - 24, ah = p.h - ay0 - 14;
   if (!bag.length) {
     text('背包空空如也', W / 2, p.y + p.h / 2 - 20, 18, '#fff', 'center', 'bold');
     text('点亮带「广告」标的金色流星，', W / 2, p.y + p.h / 2 + 12, 13, 'rgba(255,255,255,0.7)', 'center');
@@ -1060,6 +1112,8 @@ function frame() {
   const live = modal === null || modal === 'pick' || modal === 'profile' || modal === 'privacy';
   if (live) updateMeteors(dt);
   updateDog(dt);
+  updateWish(dt);
+  updateDecor(dt);
   updateFx(dt);
   if (dirtySync && Date.now() - lastSync > 4000) syncScore(false);
 
@@ -1067,9 +1121,11 @@ function frame() {
   ctx.setTransform(K, 0, 0, K, 0, 0);
   scene.drawSky(ctx, t);
   scene.drawAurora(ctx, t);
+  drawDecor();
   drawMeteors();
   land.draw(ctx, t, IMG);
   drawCharacter();
+  drawWishFx();
   drawFx();
   if (modal !== 'pick' && !(modal === 'privacy' && !profile) && !(modal === 'profile' && pf.first)) drawHud();
   if (modal === 'pick') drawPick();
@@ -1078,7 +1134,342 @@ function frame() {
   else if (modal === 'coupon') drawCouponPopup();
   else if (modal === 'bag') drawBag();
   else if (modal === 'rank') drawRank();
+  else if (modal === 'wish') drawWishPanel();
+  else if (modal === 'bottle') drawBottle();
+  else if (modal === 'wall') drawWall();
+  else if (modal === 'rules') drawRules();
   requestAnimationFrame(frame);
+}
+
+// ======================= 许愿 / 愿望瓶 / 许愿墙（v1.2）=======================
+const Wish = require('./wish.js');
+const WCFG = config.WISH;
+let wishSt = load('meteor_wish', null);
+if (!wishSt || typeof wishSt.used !== 'number') wishSt = { used: 0, seenEarned: Wish.earnedFor(total), list: [], myWin: null, winSeen: '' };
+function saveWish() { save('meteor_wish', wishSt); }
+function wq() { return Wish.quota(total, wishSt.used); }
+const wf = { text: '', isPublic: WCFG.publicDefault, busy: false, editing: false };
+let wishGlow = 0, wishAnim = null, bigMeteors = [], wallData = null, wallLoading = false, wallScroll = 0, bottleScroll = 0, rulesScroll = 0;
+let confirmKey = '', confirmT = 0, wishBack = null, rulesBack = 'wall';
+function onTotalChanged() { // 流星数变化（玩家点中 / 狗狗接住）→ 检查是否到达新的许愿里程碑
+  const e = Wish.earnedFor(total);
+  if (e > wishSt.seenEarned) { wishSt.seenEarned = e; saveWish(); milestoneFx(); }
+}
+function milestoneFx() { // 里程碑：一颗更大的金白色许愿流星划过 + 轻柔铃声 + 许愿按钮发光（天空不出现任何文字）
+  bigMeteors.push({ t: 0, dur: 2.6, ax: -90, ay: H * 0.05, bx: W + 90, by: H * 0.44, r: 8.5, len: 250 });
+  audio.play('chime'); wishGlow = 10;
+}
+function wishSync() { // 登录后：云端的已用次数/愿望/幸运儿通知合并到本地（防止重复领取：used 取较大值）
+  if (!consent()) return;
+  Cloud.wish({ action: 'quota' }).then(r => { if (r && r.ok) { wishSt.used = Math.max(wishSt.used, r.used || 0); saveWish(); } });
+  Cloud.wish({ action: 'list' }).then(r => {
+    if (!r || !r.ok) return;
+    const byId = {}; wishSt.list.forEach(w => { byId[w.id] = w; });
+    wishSt.list = r.wishes.map(w => Object.assign(byId[w.id] || {}, w));
+    wishSt.myWin = r.myWin || null; saveWish();
+  });
+}
+function wrapLines(s, maxW, sz, weight, maxLines) {
+  font(sz, weight); const out = []; let cur = '';
+  for (const ch of Array.from(s || '')) { if (ctx.measureText(cur + ch).width > maxW && cur) { out.push(cur); cur = ch; } else cur += ch; }
+  if (cur) out.push(cur);
+  if (maxLines && out.length > maxLines) { out.length = maxLines; out[maxLines - 1] = out[maxLines - 1].slice(0, -1) + '…'; }
+  return out;
+}
+function twoStep(key, fn) { if (confirmKey === key && confirmT > 0) { confirmKey = ''; fn(); } else { confirmKey = key; confirmT = 3; } }
+function showWishKb() {
+  if (wq().left <= 0) { toast('再数 ' + wq().need + ' 颗流星，就能获得一次许愿机会'); return; }
+  wf.editing = true;
+  try { wx.showKeyboard({ defaultValue: wf.text, maxLength: Wish.MAX_LEN, multiple: true, confirmHold: false, confirmType: 'done' }); } catch (e) {}
+}
+function hideWishKb() { wf.editing = false; try { wx.hideKeyboard && wx.hideKeyboard({}); } catch (e) {} }
+function openWish() { wf.busy = false; wf.editing = false; wishGlow = 0; openModal('wish'); }
+function openBottle(from) { wishBack = from || null; bottleScroll = 0; confirmKey = ''; openModal('bottle'); wishSync(); if (wishSt.myWin) { wishSt.winSeen = wishSt.myWin.period; saveWish(); } }
+function openWall() {
+  wallScroll = 0; confirmKey = ''; openModal('wall');
+  wallLoading = true; Cloud.wish({ action: 'wall' }).then(r => { wallLoading = false; wallData = r && r.ok ? r : null; });
+}
+function openRules(from) { rulesBack = from || 'wall'; rulesScroll = 0; openModal('rules'); }
+function submitWish() {
+  if (wf.busy) return;
+  const q = wq(); if (q.left <= 0) { toast('再数 ' + q.need + ' 颗流星，就能获得一次许愿机会'); return; }
+  const v = Wish.validate(wf.text, config.BAD_WORDS); if (v.err) { toast(v.err); return; }
+  let isPublic = wf.isPublic;
+  if (isPublic && !consent()) { isPublic = false; toast('未同意隐私保护指引，愿望只保存在愿望瓶'); }
+  hideWishKb(); wf.busy = true;
+  Cloud.checkText(v.text).then(r => {
+    if (r && r.ok === false) { wf.busy = false; toast('心愿里有不合适的内容，换个说法吧'); return; }
+    const clientId = 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    return (consent() ? Cloud.wish({ action: 'add', text: v.text, isPublic, clientId }) : Promise.resolve(null)).then(res => {
+      wf.busy = false;
+      if (res && res.ok === false) {
+        if (res.reason === 'no_chance') { wishSt.used = Math.max(wishSt.used, res.used || 0); saveWish(); toast('许愿机会已用完，继续数流星吧'); }
+        else toast('心愿里有不合适的内容，换个说法吧');
+        return;
+      }
+      const w = Wish.makeWish(v.text, (res && res.createdAt) || Date.now(), res && res.id, isPublic, (res && res.tier) || Wish.nextWishTier(wishSt.used));
+      wishSt.used = Math.max(wishSt.used + 1, (res && res.used) || 0); wishSt.list.unshift(w); saveWish();
+      wf.text = ''; modal = null; startWishAnim(v.text, isPublic);
+    });
+  });
+}
+function deleteWish(id) {
+  wishSt.list = wishSt.list.filter(w => w.id !== id); saveWish();
+  if (wallData) wallData.wishes = wallData.wishes.filter(w => w.id !== id);
+  if (consent()) Cloud.wish({ action: 'delete', id });
+  toast('已删除');
+}
+// ---- 许愿动画：文字化成光点 → 升空 → 一颗新流星接住它划过天空远去（之后天空不留任何文字）----
+function wishPts() {
+  const hc = charHeight();
+  return { S: { x: land.peakX - hc * 0.14, y: land.peakY - hc - 34 }, O: { x: W * 0.5 + 10, y: H * 0.27 }, A: { x: -90, y: H * 0.44 }, B: { x: W + 110, y: H * 0.1 } };
+}
+function startWishAnim(s, isPublic) {
+  const P = wishPts(); wishAnim = { t: 0, text: s, isPublic };
+  lookAt(P.O.x); tilt.hold = 4.6; dogFx.wag = 4.8; dogFx.ear = 1; audio.play('sparkle');
+}
+function updateWish(dt) {
+  if (confirmT > 0) confirmT -= dt;
+  if (wishGlow > 0) wishGlow -= dt;
+  for (const b of bigMeteors) {
+    b.t += dt; const s = b.t / b.dur, x = b.ax + (b.bx - b.ax) * s, y = b.ay + (b.by - b.ay) * s;
+    if (Math.random() < dt * 40) particles.push({ x, y, vx: rand(-20, 20), vy: rand(-20, 20), life: 0.9, max: 0.9, size: rand(1.2, 2.6), color: Math.random() < 0.5 ? '255,236,170' : '255,255,255', star: Math.random() < 0.4 });
+  }
+  bigMeteors = bigMeteors.filter(b => b.t < b.dur + 0.4);
+  if (wishAnim) {
+    const a = wishAnim; a.t += dt;
+    if (a.t > 1.2 && a.t < 3.7 && Math.random() < dt * 30) { const p = wishOrbPos(); if (p) particles.push({ x: p.x, y: p.y, vx: rand(-14, 14), vy: rand(4, 26), life: 0.8, max: 0.8, size: rand(1, 2.2), color: '255,240,190' }); }
+    if (a.t >= 2.4 && !a.hit) { a.hit = true; const p = wishPts().O; burst(p.x, p.y, true); audio.play('chime'); }
+    if (a.t > 4.4) { const pub = a.isPublic; wishAnim = null; toast(pub ? '愿望已收进愿望瓶 · 审核通过后会出现在许愿墙' : '愿望已收进愿望瓶'); }
+  }
+}
+const ease = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+function wishOrbPos() {
+  const a = wishAnim; if (!a) return null; const P = wishPts();
+  if (a.t < 1.3) return P.S;
+  if (a.t < 2.4) { const k = ease((a.t - 1.3) / 1.1); return { x: P.S.x + (P.O.x - P.S.x) * k, y: P.S.y + (P.O.y - P.S.y) * k - Math.sin(k * Math.PI) * 30 }; }
+  const s = 0.5 + (a.t - 2.4) / 1.2 * 0.55; return { x: P.A.x + (P.B.x - P.A.x) * s, y: P.A.y + (P.B.y - P.A.y) * s };
+}
+function drawBigMeteor(x, y, ang, len, r, al) {
+  const tx = x - Math.cos(ang) * len, ty = y - Math.sin(ang) * len;
+  ctx.save(); ctx.globalAlpha = al; ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  const g = ctx.createLinearGradient(x, y, tx, ty); g.addColorStop(0, 'rgba(255,248,220,0.95)'); g.addColorStop(0.35, 'rgba(255,214,120,0.5)'); g.addColorStop(1, 'rgba(255,200,120,0)');
+  ctx.strokeStyle = g; ctx.lineWidth = r * 1.5; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke();
+  ctx.lineWidth = r * 0.5; ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - Math.cos(ang) * len * 0.4, y - Math.sin(ang) * len * 0.4); ctx.stroke();
+  const hg = ctx.createRadialGradient(x, y, 0, x, y, r * 4.5); hg.addColorStop(0, 'rgba(255,255,255,1)'); hg.addColorStop(0.3, 'rgba(255,236,170,0.75)'); hg.addColorStop(1, 'rgba(255,210,120,0)');
+  ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(x, y, r * 4.5, 0, 6.283); ctx.fill();
+  ctx.restore();
+}
+function drawWishFx() {
+  for (const b of bigMeteors) {
+    const s = Math.min(1, b.t / b.dur), x = b.ax + (b.bx - b.ax) * s, y = b.ay + (b.by - b.ay) * s;
+    drawBigMeteor(x, y, Math.atan2(b.by - b.ay, b.bx - b.ax), b.len * Math.min(1, b.t * 2), b.r, b.t > b.dur ? Math.max(0, 1 - (b.t - b.dur) / 0.4) : 1);
+  }
+  const a = wishAnim; if (!a) return;
+  const P = wishPts();
+  if (a.t < 1.3) { // 文字浮现 → 收拢成光点
+    const fin = Math.min(1, a.t / 0.4), shrink = a.t < 0.8 ? 0 : (a.t - 0.8) / 0.5, sc = 1 - shrink * 0.85;
+    const lines = wrapLines(a.text, W * 0.62, 15, 'bold', 2);
+    ctx.save(); ctx.translate(P.S.x, P.S.y - 12 * (1 - shrink)); ctx.scale(sc, sc); ctx.globalAlpha = fin * (1 - shrink);
+    ctx.shadowColor = 'rgba(255,220,140,0.95)'; ctx.shadowBlur = 14;
+    lines.forEach((l, i) => text(l, 0, (i - (lines.length - 1) / 2) * 20, 15, '#fff6dc', 'center', 'bold'));
+    ctx.restore();
+  }
+  const p = wishOrbPos(), orbR = a.t < 0.8 ? 0 : Math.min(1, (a.t - 0.8) / 0.5) * 6;
+  if (a.t >= 1.8) { // 新流星：A → O（接住光点）→ B 远去
+    const s = a.t < 2.4 ? (a.t - 1.8) / 0.6 * 0.5 : 0.5 + (a.t - 2.4) / 1.2 * 0.55;
+    const x = P.A.x + (P.B.x - P.A.x) * s, y = P.A.y + (P.B.y - P.A.y) * s, ang = Math.atan2(P.B.y - P.A.y, P.B.x - P.A.x);
+    const al = a.t > 3.7 ? Math.max(0, 1 - (a.t - 3.7) / 0.7) : 1;
+    drawBigMeteor(x, y, ang, 230, 7, al);
+  }
+  if (p && orbR > 0 && a.t < 3.8) {
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, orbR * 4); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,232,160,0.8)'); g.addColorStop(1, 'rgba(255,200,110,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, orbR * 4 * (1 + 0.08 * Math.sin(t * 9)), 0, 6.283); ctx.fill(); ctx.restore();
+  }
+}
+// ---- 许愿面板 ----
+function drawWishPanel() {
+  dim(0.7); const q = wq();
+  const p = { x: 14, w: W - 28, h: Math.min(H - 80, 520) }; p.y = Math.round((H - p.h) / 2);
+  addHit(0, 0, W, H, () => { hideWishKb(); modal = null; });
+  drawPanel(p, '许愿'); addHit(p.x, p.y, p.w, p.h, () => { if (wf.editing) hideWishKb(); });
+  closeX(p.x + p.w - 26, p.y + 28, () => { hideWishKb(); modal = null; });
+  const cx = W / 2; let y = p.y + 70;
+  if (q.left > 0) text('你有 ' + q.left + ' 次许愿机会', cx, y, 18, '#ffd666', 'center', 'bold');
+  else text('暂时没有许愿机会', cx, y, 18, 'rgba(255,255,255,0.75)', 'center', 'bold');
+  y += 26;
+  const tier = Wish.nextWishTier(wishSt.used);
+  if (q.left > 0) { ctx.save(); ctx.shadowColor = 'rgba(255,200,90,0.8)'; ctx.shadowBlur = 8; text(Wish.tierText(tier), cx, y, 13.5, '#ffe9a8', 'center', 'bold'); ctx.restore(); }
+  else text('再数 ' + q.need + ' 颗流星，就能获得一次许愿机会', cx, y, 12.5, 'rgba(255,255,255,0.65)', 'center');
+  y += 22;
+  // 输入框
+  const fx = p.x + 20, fw = p.w - 40, fh = 98, off = q.left <= 0;
+  ctx.globalAlpha = off ? 0.5 : 1;
+  rr(fx, y, fw, fh, 14); ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fill();
+  ctx.strokeStyle = wf.editing ? '#ffd666' : 'rgba(190,225,255,0.45)'; ctx.lineWidth = wf.editing ? 2 : 1.2; ctx.stroke();
+  if (wf.text) {
+    const ls = wrapLines(wf.text, fw - 28, 16, 'bold', 3);
+    ls.forEach((l, i) => text(l + (wf.editing && i === ls.length - 1 && Math.floor(t * 2) % 2 === 0 ? '|' : ''), fx + 14, y + 22 + i * 24, 16, '#fff', 'left', 'bold'));
+  } else text((wf.editing && Math.floor(t * 2) % 2 === 0 ? '|' : '') + (tier.ultimate && q.left > 0 ? '终极心愿：写下你最想要的东西（30 字以内）' : '对着流星许下一个心愿（30 字以内）'), fx + 14, y + 22, 14, 'rgba(255,255,255,0.45)', 'left');
+  const n = Wish.textLen(wf.text);
+  text(n + '/' + Wish.MAX_LEN, fx + fw - 12, y + fh - 14, 12, n > Wish.MAX_LEN ? '#ff8a8a' : 'rgba(255,255,255,0.5)', 'right');
+  ctx.globalAlpha = 1;
+  addHit(fx, y, fw, fh, () => showWishKb(), true);
+  y += fh + 14;
+  // 公开到许愿墙（默认勾选）
+  rr(fx, y, 22, 22, 6); ctx.fillStyle = wf.isPublic ? '#ffd666' : 'rgba(255,255,255,0.1)'; ctx.fill(); ctx.strokeStyle = wf.isPublic ? '#ffd666' : 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.4; ctx.stroke();
+  if (wf.isPublic) { ctx.strokeStyle = '#4a2c00'; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(fx + 5.5, y + 11.5); ctx.lineTo(fx + 9.5, y + 15.5); ctx.lineTo(fx + 16.5, y + 7); ctx.stroke(); }
+  text('公开到许愿墙', fx + 32, y + 11, 14, '#fff', 'left', 'bold');
+  text(wf.isPublic ? '审核通过后展示' : '只保存在愿望瓶', fx + fw, y + 11, 12, 'rgba(255,255,255,0.55)', 'right');
+  addHit(fx - 6, y - 8, fw + 12, 38, () => { wf.isPublic = !wf.isPublic; }, true);
+  y += 40;
+  button(fx, y, fw, 48, wf.busy ? '正在送出…' : '许下心愿', off ? 'plain' : 'primary', () => submitWish());
+  if (off) { ctx.fillStyle = 'rgba(10,20,52,0.45)'; rr(fx, y, fw, 48, 24); ctx.fill(); }
+  y += 62;
+  const hw = (fw - 12) / 2;
+  button(fx, y, hw, 42, '愿望瓶 · ' + wishSt.list.length, 'plain', () => { hideWishKb(); openBottle('wish'); });
+  button(fx + hw + 12, y, hw, 42, '许愿墙', 'plain', () => { hideWishKb(); openWall(); });
+  y += 58;
+  text('每周随机挑选一位幸运儿 · 免单券由' + WCFG.organizer + '出资', cx, y, 12, 'rgba(255,224,150,0.85)', 'center');
+  text('活动规则 ›', cx, y + 20, 12, 'rgba(160,210,255,0.95)', 'center', 'bold');
+  addHit(cx - 50, y + 8, 100, 26, () => { hideWishKb(); openRules('wish'); }, true);
+}
+const WALL_STATUS = { pending: ['待审核', '#ffc94d'], approved: ['已上墙', '#7fe0b0'], rejected: ['未通过', '#ff8a8a'], hidden: ['已下墙', '#ff8a8a'] };
+function statusTag(w) { return w.visibility === 'public' && w.wall ? (WALL_STATUS[w.wall.status] || WALL_STATUS.pending) : ['私密', 'rgba(200,215,255,0.8)']; }
+function listArea(p, top) { return { x: p.x + 12, y: p.y + top, w: p.w - 24, h: p.h - top - 14 }; }
+function drawBottle() {
+  dim(0.7); const p = panelRect(true);
+  addHit(0, 0, W, H, () => {}); drawPanel(p, '愿望瓶'); addHit(p.x, p.y, p.w, p.h, () => {});
+  closeX(p.x + p.w - 26, p.y + 28, () => { modal = wishBack === 'wish' ? 'wish' : (wishBack === 'bag' ? 'bag' : null); });
+  text('只有你自己能看到 · 共 ' + wishSt.list.length + ' 个心愿', p.x + p.w / 2, p.y + 54, 12, 'rgba(255,255,255,0.6)', 'center');
+  let top = 72;
+  if (wishSt.myWin) { // 幸运儿通知（只在愿望瓶/背包里，不在天空）
+    const bx = p.x + 12, bw = p.w - 24, by = p.y + top;
+    const g = ctx.createLinearGradient(bx, 0, bx + bw, 0); g.addColorStop(0, 'rgba(255,214,102,0.32)'); g.addColorStop(1, 'rgba(255,160,90,0.18)');
+    rr(bx, by, bw, 62, 14); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#ffd666'; ctx.lineWidth = 1.2; ctx.stroke();
+    text('你的愿望被选为本周幸运儿', bx + 14, by + 19, 14, '#ffd666', 'left', 'bold');
+    text(wrapLines('「' + wishSt.myWin.text + '」 · 奖品：' + wishSt.myWin.prize, bw - 28, 12, '', 1)[0], bx + 14, by + 42, 12, 'rgba(255,255,255,0.85)', 'left');
+    top += 72;
+  }
+  const A = listArea(p, top);
+  if (!wishSt.list.length) {
+    text('愿望瓶还是空的', W / 2, A.y + A.h / 2 - 16, 17, '#fff', 'center', 'bold');
+    text('数满 99 颗流星，就能许下第一个心愿', W / 2, A.y + A.h / 2 + 14, 13, 'rgba(255,255,255,0.7)', 'center'); return;
+  }
+  const cards = wishSt.list.map(w => ({ w, lines: wrapLines(w.text, A.w - 28, 15, 'bold') }));
+  const hOf = c => 50 + c.lines.length * 21, total2 = cards.reduce((s, c) => s + hOf(c) + 10, 0);
+  bottleScroll = clamp(bottleScroll, 0, Math.max(0, total2 - A.h));
+  ctx.save(); ctx.beginPath(); ctx.rect(A.x, A.y, A.w, A.h); ctx.clip();
+  let y = A.y - bottleScroll;
+  cards.forEach(c => {
+    const h = hOf(c), w = c.w;
+    if (y + h > A.y && y < A.y + A.h) {
+      rr(A.x, y, A.w, h, 14); ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.fill(); ctx.strokeStyle = 'rgba(190,225,255,0.25)'; ctx.lineWidth = 1; ctx.stroke();
+      text(Wish.fmtDate(w.createdAt), A.x + 14, y + 18, 12, 'rgba(255,255,255,0.55)', 'left');
+      const st = statusTag(w); font(12); const tx0 = A.x + 14 + ctx.measureText(Wish.fmtDate(w.createdAt)).width + 8, tw0 = tag(st[0], tx0, y + 18, st[1], 10.5);
+      if (w.tier) tag((w.tier.ultimate ? '终极 · ' : '') + '最高' + w.tier.cap + '元', tx0 + tw0 + 6, y + 18, '#ffd666', 10.5);
+      c.lines.forEach((l, i) => text(l, A.x + 14, y + 42 + i * 21, 15, '#fff', 'left', 'bold'));
+      const dk = 'del_' + w.id, conf = confirmKey === dk && confirmT > 0;
+      text(conf ? '确认删除？' : '删除', A.x + A.w - 14, y + 18, 12.5, conf ? '#ff8a8a' : 'rgba(255,255,255,0.6)', 'right', 'bold');
+      if (y + 4 > A.y) addHit(A.x + A.w - 90, y, 90, 34, () => twoStep(dk, () => deleteWish(w.id)), true);
+    }
+    y += h + 10;
+  });
+  ctx.restore();
+}
+function drawWall() {
+  dim(0.72); const p = panelRect(true);
+  addHit(0, 0, W, H, () => {}); drawPanel(p, '许愿墙'); addHit(p.x, p.y, p.w, p.h, () => {});
+  closeX(p.x + p.w - 26, p.y + 28, () => { modal = 'wish'; });
+  // 顶部「本周幸运儿」卡片
+  const bx = p.x + 12, bw = p.w - 24, by = p.y + 52, bh = 104, pk = wallData && wallData.pick;
+  const g = ctx.createLinearGradient(bx, by, bx + bw, by + bh); g.addColorStop(0, 'rgba(255,214,102,0.34)'); g.addColorStop(1, 'rgba(160,110,255,0.22)');
+  rr(bx, by, bw, bh, 16); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#ffd666'; ctx.lineWidth = 1.4; ctx.stroke();
+  text('本周幸运儿', bx + 14, by + 18, 13, '#ffd666', 'left', 'bold');
+  if (pk && pk.winner.tier) { const tt = pk.winner.tier; font(12, 'bold'); const lbl = (tt.ultimate ? '终极心愿 · ' : '') + '最高 ' + tt.cap + ' 元免单券'; const lw = ctx.measureText(lbl).width + 16; rr(bx + bw - 12 - lw, by + 8, lw, 22, 11); ctx.fillStyle = 'rgba(255,214,102,0.9)'; ctx.fill(); text(lbl, bx + bw - 12 - lw / 2, by + 19.5, 12, '#4a2c00', 'center', 'bold'); }
+  if (pk) {
+    drawAvatarImg(pk.winner.avatar || 0, bx + 34, by + 62, 20); ctx.strokeStyle = '#ffd666'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bx + 34, by + 62, 21, 0, 6.283); ctx.stroke();
+    text(pk.winner.name + (pk.winner.dogName ? ' 和 ' + pk.winner.dogName : '') + (pk.isMe ? '（你）' : ''), bx + 64, by + 46, 14, '#fff', 'left', 'bold');
+    wrapLines('「' + pk.winner.text + '」', bw - 80, 13, '', 2).forEach((l, i) => text(l, bx + 64, by + 68 + i * 18, 13, 'rgba(255,240,210,0.95)', 'left'));
+  } else text('本周幸运儿还没揭晓，敬请期待', bx + bw / 2, by + 60, 14, 'rgba(255,255,255,0.8)', 'center', 'bold');
+  const ry = by + bh + 16;
+  text('每周随机挑选一位幸运儿', bx + 2, ry, 12, 'rgba(255,224,150,0.85)', 'left');
+  text('活动规则 ›', bx + bw - 2, ry, 12, 'rgba(160,210,255,0.95)', 'right', 'bold');
+  addHit(bx + bw - 90, ry - 14, 92, 28, () => openRules('wall'), true);
+  const A = listArea(p, by + bh + 34 - p.y);
+  if (wallLoading) { text('正在加载许愿墙…', W / 2, A.y + 60, 14, 'rgba(255,255,255,0.7)', 'center'); return; }
+  if (!wallData) { text('许愿墙暂时无法加载，请稍后再试', W / 2, A.y + 60, 14, 'rgba(255,255,255,0.7)', 'center'); return; }
+  const cards = wallData.wishes.map(w => ({ w, lines: wrapLines(w.text, A.w - 76, 15, 'bold') }));
+  const hOf = c => 58 + c.lines.length * 21, total2 = cards.reduce((s, c) => s + hOf(c) + 10, 0);
+  wallScroll = clamp(wallScroll, 0, Math.max(0, total2 - A.h));
+  ctx.save(); ctx.beginPath(); ctx.rect(A.x, A.y, A.w, A.h); ctx.clip();
+  let y = A.y - wallScroll;
+  cards.forEach(c => {
+    const h = hOf(c), w = c.w, au = w.author || {};
+    if (y + h > A.y && y < A.y + A.h) {
+      rr(A.x, y, A.w, h, 14); ctx.fillStyle = w.mine ? 'rgba(255,214,102,0.12)' : 'rgba(255,255,255,0.07)'; ctx.fill(); ctx.strokeStyle = 'rgba(190,225,255,0.25)'; ctx.lineWidth = 1; ctx.stroke();
+      drawAvatarImg(au.avatar || 0, A.x + 30, y + 28, 17);
+      text((au.name || '神秘玩家') + (au.dogName ? ' 和 ' + au.dogName : ''), A.x + 56, y + 20, 13, 'rgba(255,255,255,0.9)', 'left', 'bold');
+      text(Wish.fmtDate(w.createdAt).slice(0, 10), A.x + 56, y + 38, 11, 'rgba(255,255,255,0.5)', 'left');
+      c.lines.forEach((l, i) => text(l, A.x + 56, y + 60 + i * 21, 15, '#fff', 'left', 'bold'));
+      // 点赞
+      const hx = A.x + A.w - 52, hy = y + 22, on = !!w.liked;
+      ctx.save(); ctx.translate(hx, hy); ctx.scale(0.8, 0.8); ctx.beginPath(); ctx.moveTo(0, 6); ctx.bezierCurveTo(-12, -2, -8, -12, 0, -6); ctx.bezierCurveTo(8, -12, 12, -2, 0, 6);
+      ctx.fillStyle = on ? '#ff6b8a' : 'rgba(255,255,255,0)'; ctx.fill(); ctx.strokeStyle = on ? '#ff6b8a' : 'rgba(255,255,255,0.75)'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
+      text(String((w.wall && w.wall.likes) || 0), hx + 12, hy + 1, 12, on ? '#ff9ab0' : 'rgba(255,255,255,0.75)', 'left', 'bold');
+      if (y + 4 > A.y) addHit(hx - 16, y + 4, 50, 34, () => likeWish(w), true);
+      // 举报 / 删除自己的
+      const k = (w.mine ? 'wdel_' : 'rep_') + w.id, conf = confirmKey === k && confirmT > 0;
+      text(conf ? (w.mine ? '确认删除？' : '确认举报？') : (w.mine ? '删除' : '举报'), A.x + A.w - 14, y + h - 14, 11.5, conf ? '#ff8a8a' : 'rgba(255,255,255,0.45)', 'right');
+      if (y + h - 30 > A.y && y + h < A.y + A.h + 10) addHit(A.x + A.w - 86, y + h - 30, 86, 30, () => twoStep(k, () => w.mine ? deleteWish(w.id) : reportWish(w)), true);
+    }
+    y += h + 10;
+  });
+  ctx.restore();
+}
+function likeWish(w) {
+  w.liked = !w.liked; w.wall.likes = Math.max(0, (w.wall.likes || 0) + (w.liked ? 1 : -1));
+  Cloud.wish({ action: 'like', id: w.id });
+}
+function reportWish(w) { Cloud.wish({ action: 'report', id: w.id, reason: '玩家举报' }); toast('已举报，我们会尽快核实'); }
+const RULES = () => [
+  ['活动名称', '数流星 · 许愿墙「每周幸运儿」'],
+  ['主办与出资', '本活动由' + WCFG.organizer + '主办，全部奖品由' + WCFG.organizer + '出资。'],
+  ['参与方式', '在游戏中数流星，每满 99、199、299…颗获得一次许愿机会（没用的机会会累积）。许愿时勾选「公开到许愿墙」，愿望通过内容审核后展示在许愿墙，即参与当周挑选。免费参与，无需付费，无需分享。'],
+  ['挑选方式', '每周（北京时间周一 0:00 至周日 24:00 为一期）结束后，由系统从当期已通过审核的公开愿望中随机挑选一位幸运儿：每位玩家每期只算一条（取档位最高的一条），使用加密安全随机数，挑选记录（参与名单、随机结果、时间）留档备查。工作人员只做内容审核与反作弊处理，不能指定人选。'],
+  ['奖品档位', 'TIERS'],
+  ['奖品说明', '奖品为免单券（在合作商家消费时抵扣），不是现金，不可提现、不可转让。幸运儿的奖品为其当选心愿的档位上限，单次奖品最高不超过 10000 元。「终极心愿」由玩家写下想要的物品，最终以不超过 10000 元的等值免单券或实物兑现。'],
+  ['结果公布', '结果展示在许愿墙顶部「本周幸运儿」，并在当选玩家的背包和愿望瓶内通知。'],
+  ['参与资格', '所有玩家均可参与；同一玩家 30 天内最多当选一次。未满 18 周岁的玩家需在监护人同意下领取奖品。'],
+  ['公平与反作弊', '每秒超过 8 次的点击不计数；服务器按当前流星频率校验计数增长，异常账号会被标记并暂停参与，经人工复核后恢复或取消资格。'],
+  ['内容规范', '愿望须文明、真实，不得包含违法违规、广告营销、他人隐私等内容。违规或经举报核实的愿望将被移出许愿墙，且不参与挑选。'],
+  ['隐私说明', '公开的愿望会展示你的游戏昵称、头像和狗狗名字。不想公开可取消勾选，或随时在愿望瓶里删除。'],
+  ['其他', '本活动最终解释以' + WCFG.organizer + '发布的活动规则为准。']
+];
+const TIER_ROWS = [['99 颗', '最高 20 元'], ['199 颗', '最高 100 元'], ['299 颗', '最高 300 元'], ['399 颗', '最高 500 元'], ['499 颗，以及 599–9899 颗每个里程碑', '最高 800 元'], ['9999 颗（终极心愿）', '最高 10000 元']];
+function drawRules() {
+  dim(0.74); const p = panelRect(true);
+  addHit(0, 0, W, H, () => {}); drawPanel(p, '活动规则'); addHit(p.x, p.y, p.w, p.h, () => {});
+  closeX(p.x + p.w - 26, p.y + 28, () => { if (rulesBack === 'wall') openWall(); else modal = 'wish'; });
+  const A = listArea(p, 58), items = RULES().map(r => ({ h: r[0], table: r[1] === 'TIERS', lines: r[1] === 'TIERS' ? TIER_ROWS.map(x => x) : wrapLines(r[1], A.w - 20, 13.5, '') }));
+  const rowH = it => it.table ? 26 : 21;
+  const total2 = items.reduce((s, it) => s + 30 + (it.table ? 12 + (it.lines.length + 1) * 26 : it.lines.length * rowH(it)) + 8, 0);
+  rulesScroll = clamp(rulesScroll, 0, Math.max(0, total2 - A.h));
+  ctx.save(); ctx.beginPath(); ctx.rect(A.x, A.y, A.w, A.h); ctx.clip();
+  let y = A.y - rulesScroll;
+  items.forEach((it, i) => {
+    text((i + 1) + '. ' + it.h, A.x + 8, y + 12, 14.5, '#ffd666', 'left', 'bold');
+    if (it.table) {
+      text('许愿时达到的里程碑', A.x + 12, y + 32, 11.5, 'rgba(255,255,255,0.55)', 'left'); text('免单券上限', A.x + A.w - 12, y + 32, 11.5, 'rgba(255,255,255,0.55)', 'right');
+      it.lines.forEach((r, j) => { const ry = y + 46 + (j + 1) * 26 - 13; if (j % 2 === 0) { rr(A.x + 4, ry - 12, A.w - 8, 24, 6); ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fill(); }
+        text(r[0], A.x + 12, ry, 13, '#fff', 'left'); text(r[1], A.x + A.w - 12, ry, 13, '#ffd666', 'right', 'bold'); });
+      y += 42 + (it.lines.length + 1) * 26 + 8; return;
+    }
+    it.lines.forEach((l, j) => text(l, A.x + 10, y + 34 + j * 21, 13.5, 'rgba(255,255,255,0.88)', 'left'));
+    y += 30 + it.lines.length * 21 + 8;
+  });
+  ctx.restore();
 }
 
 // ---------------- 触摸 ----------------
@@ -1097,6 +1488,9 @@ wx.onTouchMove(e => {
   if (touch.moved) {
     const dy = p.clientY - touch.ly;
     if (modal === 'bag' && !detailUid) bagScroll -= dy;
+    else if (modal === 'bottle') bottleScroll -= dy;
+    else if (modal === 'wall') wallScroll -= dy;
+    else if (modal === 'rules') rulesScroll -= dy;
     else if (modal === 'rank' && openCtx) openCtx.postMessage({ type: 'scrollBy', dy: -dy });
   }
   touch.ly = p.clientY;
@@ -1135,6 +1529,12 @@ try {
       bag = [0, 5, 4, 1, 6, 7].map(i => out[i]).filter(Boolean); bag.forEach((c, i) => { c.gotAt -= i * 1000; }); bag[3].status = 'used'; bag[3].usedAt = Date.now() - 3600000; bag[5].expireAt = Date.now() - 86400000; save(KEY.bag, bag);
     },
     openProfile, setProfile: (n, a, age, gender, interests) => { profile = { name: n, avatar: a, age: age || '25-34', gender: gender || '', interests: interests || [] }; save(KEY.profile, profile); },
+    get GC() { return GC; }, setGC: o => { GC = GameCfg.merge(GameCfg.DEFAULTS, o); }, refreshConfig, decorN: () => decor.length,
+    closeModal: () => { modal = null; }, spawnNormal: () => spawnMeteor({ quiet: true, adv: 1.0 }),
+    setTotal: n => { total = n; save(KEY.total, total); onTotalChanged(); }, bump1: () => { total++; save(KEY.total, total); onTotalChanged(); },
+    get wish() { return { q: wq(), st: wishSt, anim: wishAnim ? wishAnim.t : -1, big: bigMeteors.length, glow: wishGlow, wf, wall: wallData }; },
+    openWish, openBottle, openWall, openRules, wishText: s => { wf.text = s; }, setPublic: b => { wf.isPublic = b; }, submitWish, deleteWish, wishSync,
+    catchNormal: () => { spawnMeteor({ quiet: true }); const m = meteors[meteors.length - 1]; m.coupon = false; catchMeteor(m); },
     dogCatch: () => { dogFx.nextCatch = playTime; }, setBreed, get dog() { return dog; }, get dogJump() { return dogFx.jump; },
     popup: i => { gotCoupon = bag[i || 0]; openModal('coupon'); },
     setHour: (h, dow) => { Merchants.setDebugTime(h == null ? null : { hour: h, dow: dow == null ? 3 : dow }); }, get timeNow() { return Merchants.bjTime(); },

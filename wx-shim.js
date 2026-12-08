@@ -8,7 +8,7 @@
   const IS_PHONE = Math.min(window.innerWidth, window.innerHeight) <= 600;
   const wrapEl = document.getElementById('wrap');
   if (IS_PHONE) { wrapEl.classList.add('full'); }
-  const FILES = ['game.js', 'scene.js', 'merchants.js', 'categories.js', 'land.js', 'dogs/meta.js', 'audio.js', 'cloud.js', 'config.js', 'libs/qrcode.js', 'openDataContext/index.js'];
+  const FILES = ['game.js', 'scene.js', 'merchants.js', 'categories.js', 'wish.js', 'gameconfig.js', 'land.js', 'dogs/meta.js', 'audio.js', 'cloud.js', 'config.js', 'libs/qrcode.js', 'openDataContext/index.js'];
   const src = {};
   await Promise.all(FILES.map(async f => { src[f] = await (await fetch(ROOT + f + '?v=' + Date.now())).text(); }));
 
@@ -108,6 +108,12 @@
     });
     return im;
   }
+
+  // ---- 云函数模拟（H5）：见 cloud-mock.js（checkText / wish / wishAdmin / luckyPick），规则直接复用 wish.js ----
+  { const m = { exports: {} }; new Function('module', 'exports', src['wish.js'])(m, m.exports); window.__H5_CLOUD_MOCK__ = window.makeH5CloudMock(m.exports, 'me');
+    const g = { exports: {} }; new Function('module', 'exports', src['gameconfig.js'])(g, g.exports);
+    window.__GameCfgMerged = () => { let o = {}; try { o = JSON.parse(localStorage.getItem('h5_cloud_game_config')) || {}; } catch (e) {} return g.exports.merge(g.exports.DEFAULTS, o); };
+    window.__GameCfgCap = g.exports.growthCap; }
 
   // ---- 键盘（wx.showKeyboard 模拟：底部出现一个输入框）----
   const kbCbs = { input: [], confirm: [], complete: [] }; let kbEl = null;

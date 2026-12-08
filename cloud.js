@@ -13,6 +13,8 @@ try {
 } catch (e) { enabled = false; }
 
 function call(name, data) {
+  // H5 预览：shim 提供本地模拟的云函数（checkText / wish），其余返回 null 走离线逻辑
+  if (!enabled && typeof window !== 'undefined' && window.__H5_CLOUD_MOCK__) return window.__H5_CLOUD_MOCK__(name, data || {});
   if (!enabled) return Promise.resolve(null);
   return wx.cloud.callFunction({ name, data: data || {} })
     .then(r => (r && r.result) || null)
@@ -26,5 +28,7 @@ module.exports = {
   getBackpack: () => call('getBackpack'),                   // -> { ok, coupons:[] }
   redeemCoupon: (code, merchantKey) => call('redeemCoupon', { code, merchantKey }), // 商家端扫码核销
   syncScore: (total, profile) => call('syncScore', { total, profile }), // -> { ok }
+  getConfig: () => call('getConfig'),                      // -> { ok, config }（云数据库 game_config/current）
+  wish: (data) => call('wish', data),                       // 许愿：{action:'quota'|'add'|'list'|'delete'}
   checkText: (text) => call('checkText', { text })          // -> { ok:true|false }（security.msgSecCheck）；云未启用返回 null
 };
