@@ -15,7 +15,7 @@ const DEFAULTS = {
     { start: '20:00', end: '22:00', min: 17, max: 23 }    // 晚上 8–10 点
   ] },
   maxOnScreen: 2,                 // 同屏最多可点流星数（流星雨也遵守）
-  couponRatio: 0.1, couponPity: 15,             // v1.3.2 券流星：每颗 10% 随机；连续 15 颗没出券，下一颗必出（保底）
+  couponRatio: 0.067, couponPity: 15,           // v1.3.3 券流星：每颗 6.7% 随机 + 连续 15 颗没出券下一颗必出（保底）→ 实际平均每 10 颗 1 张
   couponDailyCap: 5,              // 每个玩家每天（北京时间）最多领 5 张券；领满后当天不再出券流星（服务端 drawCoupon 同样限制）
   shower: { daily: true, size: 5, ratePerSec: 1, randomChance: 0, intervalSec: [60, 900] },   // 流星雨：每天只在 20–21 点窗口里来 1 场、最多 5 颗；randomChance>0 时窗口外也可能来（默认 0）
   dailyWindow: { startHour: 20, endHour: 21, spawnMult: 1 },  // 每晚 20–21 点（北京时间）流星雨窗口；券比例与全天一致（可远程加 couponRatio/couponPity 单独设）
