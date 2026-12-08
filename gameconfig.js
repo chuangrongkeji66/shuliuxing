@@ -5,15 +5,15 @@
  */
 const DEFAULTS = {
   version: 1,
-  spawnIntervalSec: [15, 30],     // 普通流星：每 15–30 秒一颗（平均 22.5 秒 ≈ 每小时 160 颗）
-  maxOnScreen: 6,                 // 同屏最多可点流星数
+  spawnIntervalSec: [150, 210],   // 普通流星：每 150–210 秒一颗（平均 180 秒 ≈ 每小时 20 颗，这就是「可点流星预算」）
+  maxOnScreen: 3,                 // 同屏最多可点流星数
   couponRatio: 1 / 15, couponPity: 26,          // 券流星比例（每颗流星是券的概率）+ 保底
-  shower: { chance: 0.6, intervalSec: [480, 900], size: 15, ratePerSec: 1 },   // 流星雨：每 8–15 分钟掷一次（60% 发生），一场 15 颗、约每秒 1 颗
-  dailyWindow: { startHour: 20, endHour: 21, spawnMult: 2, couponRatio: 1 / 6, couponPity: 10, showerIntervalSec: [180, 360] },  // 每晚 20–21 点（北京时间）
-  dogIntervalSec: [30, 60],       // 狗狗接流星间隔（活跃游戏时间）
+  shower: { daily: true, size: 5, ratePerSec: 1, randomChance: 0, intervalSec: [60, 900] },   // 流星雨：每天只在 20–21 点窗口里来 1 场、最多 5 颗；randomChance>0 时窗口外也可能来（默认 0）
+  dailyWindow: { startHour: 20, endHour: 21, spawnMult: 1, couponRatio: 1 / 6, couponPity: 10 },  // 每晚 20–21 点（北京时间）
+  dogIntervalSec: [900, 1200],    // 狗狗最多每 15–20 分钟接住「下一颗普通流星」（占用预算，不额外加流星）
   decorPerMin: 14,                // 纯装饰的背景小流星（不能点、不计数）
   maxTapPerSec: 8,                // 每秒超过 8 次的点击不计数
-  serverMarginPct: 25, serverMarginAbs: 20      // 服务端校验余量
+  serverMarginPct: 25, serverMarginAbs: 6       // 服务端校验余量
 };
 function merge(base, over) {
   const out = Array.isArray(base) ? base.slice() : Object.assign({}, base);
@@ -24,11 +24,12 @@ function merge(base, over) {
   });
   return out;
 }
-// 理论最大「可计数流星」速率（颗/秒）：窗口期普通流星 + 最密的流星雨 + 狗狗
+// 理论最大「可计数流星」速率（颗/秒）：普通流星（含窗口倍率）+ 随机流星雨（若开启）。狗狗接的是普通流星，不额外计。
+// 每日 20 点那一场流星雨（最多 size 颗）在 growthCap 里作为一次性余量加上。
 function maxRatePerSec(c) {
   const mult = Math.max(1, (c.dailyWindow && c.dailyWindow.spawnMult) || 1);
-  const shMin = Math.min(c.shower.intervalSec[0], (c.dailyWindow && c.dailyWindow.showerIntervalSec || c.shower.intervalSec)[0]);
-  return mult / c.spawnIntervalSec[0] + c.shower.size / Math.max(1, shMin) + 1 / Math.max(1, c.dogIntervalSec[0]);
+  const rnd = c.shower.randomChance > 0 ? c.shower.size / Math.max(1, c.shower.intervalSec[0]) : 0;
+  return mult / c.spawnIntervalSec[0] + rnd;
 }
 // sec 秒内允许的最大计数增长（同时不超过人手点击上限）
 function growthCap(c, sec) {

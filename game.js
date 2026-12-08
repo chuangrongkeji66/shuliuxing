@@ -183,12 +183,18 @@ function inDailyWindow() {
   const hh = d.getUTCHours() + d.getUTCMinutes() / 60;
   return hh >= w.startHour && hh < w.endHour;
 }
+function bjDay() { const d = new Date(Date.now() + 8 * 3600000); return d.getUTCFullYear() + '-' + (d.getUTCMonth() + 1) + '-' + d.getUTCDate(); }
 function scheduleShower(first) {
-  const iv = inDailyWindow() && GC.dailyWindow.showerIntervalSec ? GC.dailyWindow.showerIntervalSec : GC.shower.intervalSec;
-  shower.next = playTime + (first && inDailyWindow() ? 8 : rand(iv[0], iv[1]));
+  const iv = GC.shower.intervalSec;
+  shower.next = playTime + (first && inDailyWindow() ? rand(20, 60) : rand(iv[0], iv[1]));
 }
-function startShower() {
-  if (Math.random() > (inDailyWindow() ? 1 : GC.shower.chance)) { scheduleShower(); return; }   // 掷骰：这一轮不来
+function startShower(force) {
+  if (!force) {   // 默认：每天只在 20–21 点窗口里来 1 场（最多 size 颗）；窗口外按 randomChance（默认 0，不来）
+    const win = inDailyWindow();
+    const ok = win ? (GC.shower.daily && load('meteor_shower_day', '') !== bjDay()) : Math.random() < (GC.shower.randomChance || 0);
+    if (!ok) { scheduleShower(); return; }
+    if (win) save('meteor_shower_day', bjDay());
+  }
   shower.on = true; shower.left = GC.shower.size; shower.dir = Math.random() < 0.5 ? 1 : -1;
   shower.ang = rand(32, 52); shower.coupons = 0; shower.banner = 0; shower.spawnT = 0;
   audio.play('whoosh');
@@ -264,7 +270,11 @@ function updateMeteors(dt) {
     if (nextSpawn <= 0) {
       const iv = GC.spawnIntervalSec, mult = inDailyWindow() ? Math.max(1, GC.dailyWindow.spawnMult || 1) : 1;
       nextSpawn = rand(iv[0], iv[1]) / mult;
-      if (meteors.length < GC.maxOnScreen) spawnMeteor({ coupon: nextIsCoupon() });
+      if (meteors.length < GC.maxOnScreen) {
+        const cp = nextIsCoupon();
+        if (!cp && dogDue()) dogLaunch();          // 狗狗到点：这颗普通流星改成从狗狗头顶低空飞过（占用预算，不额外加流星）
+        else spawnMeteor({ coupon: cp });
+      }
     }
   }
   for (const m of meteors) {
@@ -419,6 +429,14 @@ function drawCharacterAt(kind, cx, gy, hc, tt, tiltA) {
   ctx.restore();
 }
 const dogFx = { ear: 0, wag: 0, jump: -1, target: null, nextCatch: 0, paws: [] };
+function dogDue() { return config.DOG_HELPER.enabled && modal === null && !dogFx.target && dogFx.jump < 0 && playTime >= dogFx.nextCatch; }
+function dogLaunch() {
+  const P = dogPos(), dir = Math.random() < 0.5 ? 1 : -1, ang = rand(28, 40) * Math.PI / 180, sp = 210, T0 = 1.9;
+  const tx = P.x, ty = P.y - P.h * 2.1;
+  const m = { x: tx - dir * Math.cos(ang) * sp * T0, y: ty - Math.sin(ang) * sp * T0, vx: dir * Math.cos(ang) * sp, vy: Math.sin(ang) * sp, dir, ang, len: 90, r: 3.6,
+    coupon: false, age: 0, col: [255, 255, 255], dead: false, alpha: 1, dogT: T0 };
+  meteors.push(m); dogFx.target = m; audio.play('whoosh');
+}
 function scheduleDogCatch() { const r = (typeof GC !== 'undefined' && GC.dogIntervalSec) || config.DOG_HELPER.intervalSec; dogFx.nextCatch = playTime + rand(r[0], r[1]); }
 scheduleDogCatch();
 function dogPos() { const hc = charHeight(); return { x: land.peakX + hc * 0.2, y: land.peakY + 4, h: hc * 0.42 }; }
@@ -444,14 +462,6 @@ function updateDog(dt) {
   if (tilt.hold > 0) tilt.hold -= dt; else tilt.target *= 0.96;
   tilt.cur += (tilt.target - tilt.cur) * Math.min(1, dt * 5);
   const P = dogPos();
-  // 狗狗助手：到点就召来一颗「低空普通流星」，跳起来接住它
-  if (config.DOG_HELPER.enabled && modal === null && !dogFx.target && dogFx.jump < 0 && playTime >= dogFx.nextCatch) {
-    const dir = Math.random() < 0.5 ? 1 : -1, ang = rand(28, 40) * Math.PI / 180, sp = 210, T0 = 1.9;
-    const tx = P.x, ty = P.y - P.h * 2.1;
-    const m = { x: tx - dir * Math.cos(ang) * sp * T0, y: ty - Math.sin(ang) * sp * T0, vx: dir * Math.cos(ang) * sp, vy: Math.sin(ang) * sp, dir, ang, len: 90, r: 3.6,
-      coupon: false, age: 0, col: [255, 255, 255], dead: false, alpha: 1, dogT: T0 };
-    meteors.push(m); dogFx.target = m;
-  }
   const m = dogFx.target;
   if (m) {
     m.dogT -= dt;
@@ -1331,7 +1341,7 @@ function drawWishPanel() {
   button(fx, y, hw, 42, '愿望瓶 · ' + wishSt.list.length, 'plain', () => { hideWishKb(); openBottle('wish'); });
   button(fx + hw + 12, y, hw, 42, '许愿墙', 'plain', () => { hideWishKb(); openWall(); });
   y += 58;
-  text('每周随机挑选一位幸运儿 · 免单券由' + WCFG.organizer + '出资', cx, y, 12, 'rgba(255,224,150,0.85)', 'center');
+  text('每档每周随机挑选一位幸运儿 · 免单券由' + WCFG.organizer + '出资', cx, y, 12, 'rgba(255,224,150,0.85)', 'center');
   text('活动规则 ›', cx, y + 20, 12, 'rgba(160,210,255,0.95)', 'center', 'bold');
   addHit(cx - 50, y + 8, 100, 26, () => { hideWishKb(); openRules('wish'); }, true);
 }
@@ -1355,7 +1365,7 @@ function drawBottle() {
   const A = listArea(p, top);
   if (!wishSt.list.length) {
     text('愿望瓶还是空的', W / 2, A.y + A.h / 2 - 16, 17, '#fff', 'center', 'bold');
-    text('数满 99 颗流星，就能许下第一个心愿', W / 2, A.y + A.h / 2 + 14, 13, 'rgba(255,255,255,0.7)', 'center'); return;
+    text('数到 909 颗流星，就能许下第一个心愿', W / 2, A.y + A.h / 2 + 14, 13, 'rgba(255,255,255,0.7)', 'center'); return;
   }
   const cards = wishSt.list.map(w => ({ w, lines: wrapLines(w.text, A.w - 28, 15, 'bold') }));
   const hOf = c => 50 + c.lines.length * 21, total2 = cards.reduce((s, c) => s + hOf(c) + 10, 0);
@@ -1383,18 +1393,24 @@ function drawWall() {
   addHit(0, 0, W, H, () => {}); drawPanel(p, '许愿墙'); addHit(p.x, p.y, p.w, p.h, () => {});
   closeX(p.x + p.w - 26, p.y + 28, () => { modal = 'wish'; });
   // 顶部「本周幸运儿」卡片
-  const bx = p.x + 12, bw = p.w - 24, by = p.y + 52, bh = 104, pk = wallData && wallData.pick;
+  const picks = (wallData && wallData.picks) || [], RH = 30;
+  const bx = p.x + 12, bw = p.w - 24, by = p.y + 52, bh = 34 + Math.max(1, picks.length) * RH + 4;
   const g = ctx.createLinearGradient(bx, by, bx + bw, by + bh); g.addColorStop(0, 'rgba(255,214,102,0.34)'); g.addColorStop(1, 'rgba(160,110,255,0.22)');
   rr(bx, by, bw, bh, 16); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#ffd666'; ctx.lineWidth = 1.4; ctx.stroke();
   text('本周幸运儿', bx + 14, by + 18, 13, '#ffd666', 'left', 'bold');
-  if (pk && pk.winner.tier) { const tt = pk.winner.tier; font(12, 'bold'); const lbl = (tt.ultimate ? '终极心愿 · ' : '') + '最高 ' + tt.cap + ' 元免单券'; const lw = ctx.measureText(lbl).width + 16; rr(bx + bw - 12 - lw, by + 8, lw, 22, 11); ctx.fillStyle = 'rgba(255,214,102,0.9)'; ctx.fill(); text(lbl, bx + bw - 12 - lw / 2, by + 19.5, 12, '#4a2c00', 'center', 'bold'); }
-  if (pk) {
-    drawAvatarImg(pk.winner.avatar || 0, bx + 34, by + 62, 20); ctx.strokeStyle = '#ffd666'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bx + 34, by + 62, 21, 0, 6.283); ctx.stroke();
-    text(pk.winner.name + (pk.winner.dogName ? ' 和 ' + pk.winner.dogName : '') + (pk.isMe ? '（你）' : ''), bx + 64, by + 46, 14, '#fff', 'left', 'bold');
-    wrapLines('「' + pk.winner.text + '」', bw - 80, 13, '', 2).forEach((l, i) => text(l, bx + 64, by + 68 + i * 18, 13, 'rgba(255,240,210,0.95)', 'left'));
-  } else text('本周幸运儿还没揭晓，敬请期待', bx + bw / 2, by + 60, 14, 'rgba(255,255,255,0.8)', 'center', 'bold');
+  text('免单券由' + WCFG.organizer + '出资', bx + bw - 14, by + 18, 11, 'rgba(255,255,255,0.65)', 'right');
+  if (!picks.length) text('本周幸运儿还没揭晓，敬请期待', bx + bw / 2, by + 34 + RH / 2, 14, 'rgba(255,255,255,0.8)', 'center', 'bold');
+  picks.forEach((pk, i) => {   // 每档一行：档位 + 头像 + 昵称 + 心愿
+    const ry0 = by + 34 + i * RH + RH / 2, tt = pk.winner.tier || {};
+    font(11, 'bold'); const lbl = tt.ultimate ? '终极·本季' : tt.cap + '元'; const lw = Math.max(44, ctx.measureText(lbl).width + 12);
+    rr(bx + 10, ry0 - 10, lw, 20, 10); ctx.fillStyle = tt.ultimate ? 'rgba(255,120,190,0.95)' : 'rgba(255,214,102,0.92)'; ctx.fill(); text(lbl, bx + 10 + lw / 2, ry0 + 0.5, 11, tt.ultimate ? '#fff' : '#4a2c00', 'center', 'bold');
+    drawAvatarImg(pk.winner.avatar || 0, bx + lw + 26, ry0, 11);
+    const nm = pk.winner.name + (pk.isMe ? '（你）' : ''); font(12.5, 'bold'); const nw = Math.min(ctx.measureText(nm).width, 96);
+    text(wrapLines(nm, 96, 12.5, 'bold', 1)[0], bx + lw + 42, ry0, 12.5, '#fff', 'left', 'bold');
+    text(wrapLines('「' + pk.winner.text + '」', bw - (lw + 42 + nw + 22), 12, '', 1)[0], bx + lw + 48 + nw, ry0, 12, 'rgba(255,240,210,0.9)', 'left');
+  });
   const ry = by + bh + 16;
-  text('每周随机挑选一位幸运儿', bx + 2, ry, 12, 'rgba(255,224,150,0.85)', 'left');
+  text('每档每周随机挑选一位幸运儿 · 终极心愿每季度一位', bx + 2, ry, 11.5, 'rgba(255,224,150,0.85)', 'left');
   text('活动规则 ›', bx + bw - 2, ry, 12, 'rgba(160,210,255,0.95)', 'right', 'bold');
   addHit(bx + bw - 90, ry - 14, 92, 28, () => openRules('wall'), true);
   const A = listArea(p, by + bh + 34 - p.y);
@@ -1436,35 +1452,36 @@ function reportWish(w) { Cloud.wish({ action: 'report', id: w.id, reason: '玩�
 const RULES = () => [
   ['活动名称', '数流星 · 许愿墙「每周幸运儿」'],
   ['主办与出资', '本活动由' + WCFG.organizer + '主办，全部奖品由' + WCFG.organizer + '出资。'],
-  ['参与方式', '在游戏中数流星，每满 99、199、299…颗获得一次许愿机会（没用的机会会累积）。许愿时勾选「公开到许愿墙」，愿望通过内容审核后展示在许愿墙，即参与当周挑选。免费参与，无需付费，无需分享。'],
-  ['挑选方式', '每周（北京时间周一 0:00 至周日 24:00 为一期）结束后，由系统从当期已通过审核的公开愿望中随机挑选一位幸运儿：每位玩家每期只算一条（取档位最高的一条），使用加密安全随机数，挑选记录（参与名单、随机结果、时间）留档备查。工作人员只做内容审核与反作弊处理，不能指定人选。'],
+  ['参与方式', '在游戏中数流星，到达 909、1909、2909、3909、4909 颗，之后每 +1000 颗（5909、6909…）各获得一次许愿机会；到达 19999 颗另得一次「终极心愿」机会（没用的机会会累积）。许愿时勾选「公开到许愿墙」，愿望通过内容审核后展示在许愿墙，即参与当周挑选。免费参与，无需付费，无需分享。'],
+  ['挑选方式', '每个档位一个奖池。20、50、100、150、200 元 5 个档位：每周（北京时间周一 0:00 至周日 24:00 为一期）结束后，每档各随机挑选一位幸运儿，每周共 5 位。19999 颗「终极心愿」单独一个奖池，每季度（北京时间自然季度）结束后随机挑选一位。由系统从当期已通过审核的公开愿望中挑选：每位玩家在每个奖池每期只算一条，使用加密安全随机数，挑选记录（参与名单、随机结果、时间）留档备查。工作人员只做内容审核与反作弊处理，不能指定人选。'],
   ['奖品档位', 'TIERS'],
-  ['奖品说明', '奖品为免单券（在合作商家消费时抵扣），不是现金，不可提现、不可转让。幸运儿的奖品为其当选心愿的档位上限，单次奖品最高不超过 10000 元。「终极心愿」由玩家写下想要的物品，最终以不超过 10000 元的等值免单券或实物兑现。'],
+  ['奖品说明', '奖品为免单券（在合作商家消费时抵扣），不是现金，不可提现、不可转让。幸运儿的奖品为其当选心愿的档位上限，单次奖品最高不超过 10000 元。「终极心愿」由玩家写下想要的物品，以不超过 10000 元的等值免单券或实物兑现。'],
   ['结果公布', '结果展示在许愿墙顶部「本周幸运儿」，并在当选玩家的背包和愿望瓶内通知。'],
-  ['参与资格', '所有玩家均可参与；同一玩家 30 天内最多当选一次。未满 18 周岁的玩家需在监护人同意下领取奖品。'],
+  ['参与资格', '所有玩家均可参与；同一玩家 30 天内最多当选一次（含不同档位、终极心愿）。未满 18 周岁的玩家需在监护人同意下领取奖品。'],
   ['公平与反作弊', '每秒超过 8 次的点击不计数；服务器按当前流星频率校验计数增长，异常账号会被标记并暂停参与，经人工复核后恢复或取消资格。'],
   ['内容规范', '愿望须文明、真实，不得包含违法违规、广告营销、他人隐私等内容。违规或经举报核实的愿望将被移出许愿墙，且不参与挑选。'],
   ['隐私说明', '公开的愿望会展示你的游戏昵称、头像和狗狗名字。不想公开可取消勾选，或随时在愿望瓶里删除。'],
   ['其他', '本活动最终解释以' + WCFG.organizer + '发布的活动规则为准。']
 ];
-const TIER_ROWS = [['99 颗', '最高 20 元'], ['199 颗', '最高 100 元'], ['299 颗', '最高 300 元'], ['399 颗', '最高 500 元'], ['499 颗，以及 599–9899 颗每个里程碑', '最高 800 元'], ['9999 颗（终极心愿）', '最高 10000 元']];
+const TIER_ROWS = [['909 颗', '约 45.5 小时', '20 元 · 每周'], ['1909 颗', '约 95.5 小时', '50 元 · 每周'], ['2909 颗', '约 145.5 小时', '100 元 · 每周'], ['3909 颗', '约 195.5 小时', '150 元 · 每周'], ['4909 颗起每 +1000', '约 245.5 小时', '200 元 · 每周'], ['19999 颗 终极心愿', '约 1000 小时', '10000 元 · 每季度']];
 function drawRules() {
   dim(0.74); const p = panelRect(true);
   addHit(0, 0, W, H, () => {}); drawPanel(p, '活动规则'); addHit(p.x, p.y, p.w, p.h, () => {});
   closeX(p.x + p.w - 26, p.y + 28, () => { if (rulesBack === 'wall') openWall(); else modal = 'wish'; });
   const A = listArea(p, 58), items = RULES().map(r => ({ h: r[0], table: r[1] === 'TIERS', lines: r[1] === 'TIERS' ? TIER_ROWS.map(x => x) : wrapLines(r[1], A.w - 20, 13.5, '') }));
   const rowH = it => it.table ? 26 : 21;
-  const total2 = items.reduce((s, it) => s + 30 + (it.table ? 12 + (it.lines.length + 1) * 26 : it.lines.length * rowH(it)) + 8, 0);
+  const total2 = items.reduce((s, it) => s + 30 + (it.table ? 26 + (it.lines.length + 1) * 26 : it.lines.length * rowH(it)) + 8, 0);
   rulesScroll = clamp(rulesScroll, 0, Math.max(0, total2 - A.h));
   ctx.save(); ctx.beginPath(); ctx.rect(A.x, A.y, A.w, A.h); ctx.clip();
   let y = A.y - rulesScroll;
   items.forEach((it, i) => {
     text((i + 1) + '. ' + it.h, A.x + 8, y + 12, 14.5, '#ffd666', 'left', 'bold');
     if (it.table) {
-      text('许愿时达到的里程碑', A.x + 12, y + 32, 11.5, 'rgba(255,255,255,0.55)', 'left'); text('免单券上限', A.x + A.w - 12, y + 32, 11.5, 'rgba(255,255,255,0.55)', 'right');
+      text('里程碑', A.x + 12, y + 32, 11.5, 'rgba(255,255,255,0.55)', 'left'); text('预计时长*', A.x + A.w * 0.40, y + 32, 11.5, 'rgba(255,255,255,0.55)', 'left'); text('最高免单券 · 挑选', A.x + A.w - 12, y + 32, 11.5, 'rgba(255,255,255,0.55)', 'right');
       it.lines.forEach((r, j) => { const ry = y + 46 + (j + 1) * 26 - 13; if (j % 2 === 0) { rr(A.x + 4, ry - 12, A.w - 8, 24, 6); ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fill(); }
-        text(r[0], A.x + 12, ry, 13, '#fff', 'left'); text(r[1], A.x + A.w - 12, ry, 13, '#ffd666', 'right', 'bold'); });
-      y += 42 + (it.lines.length + 1) * 26 + 8; return;
+        text(r[0], A.x + 12, ry, 12.5, '#fff', 'left'); text(r[1], A.x + A.w * 0.40, ry, 12.5, 'rgba(255,255,255,0.8)', 'left'); text(r[2], A.x + A.w - 12, ry, 12.5, '#ffd666', 'right', 'bold'); });
+      text('* 按默认流星频率（约每小时 20 颗）、全部点中估算', A.x + 12, y + 46 + (it.lines.length + 1) * 26 - 6, 11, 'rgba(255,255,255,0.5)', 'left');
+      y += 42 + (it.lines.length + 1) * 26 + 22; return;
     }
     it.lines.forEach((l, j) => text(l, A.x + 10, y + 34 + j * 21, 13.5, 'rgba(255,255,255,0.88)', 'left'));
     y += 30 + it.lines.length * 21 + 8;
@@ -1520,7 +1537,7 @@ try {
   const g = (typeof globalThis !== 'undefined') ? globalThis : (typeof window !== 'undefined' ? window : {});
   g.__meteorGame = {
     spawnCoupon: () => spawnMeteor({ coupon: true, adv: 1.2 }),
-    startShower, get meteors() { return meteors; }, get state() { return { total, bagLen: bag.length, modal, shower: shower.on }; },
+    startShower: () => startShower(true), get meteors() { return meteors; }, get state() { return { total, bagLen: bag.length, modal, shower: shower.on }; },
     setChar: k => { charKind = k; save(KEY.char, k); modal = null; }, openBag: () => { bagScroll = 0; detailUid = null; openModal('bag'); }, openRank,
     calm: () => { shower.next = playTime + 1e6; },
     giveSet: () => { // 演示/截图用：每个商家的每种券各发一张，并把其中一张设为已使用、一张设为已过期
@@ -1535,7 +1552,7 @@ try {
     get wish() { return { q: wq(), st: wishSt, anim: wishAnim ? wishAnim.t : -1, big: bigMeteors.length, glow: wishGlow, wf, wall: wallData }; },
     openWish, openBottle, openWall, openRules, wishText: s => { wf.text = s; }, setPublic: b => { wf.isPublic = b; }, submitWish, deleteWish, wishSync,
     catchNormal: () => { spawnMeteor({ quiet: true }); const m = meteors[meteors.length - 1]; m.coupon = false; catchMeteor(m); },
-    dogCatch: () => { dogFx.nextCatch = playTime; }, setBreed, get dog() { return dog; }, get dogJump() { return dogFx.jump; },
+    dogCatch: () => { dogFx.nextCatch = playTime; nextSpawn = 0; }, setBreed, get dog() { return dog; }, get dogJump() { return dogFx.jump; },
     popup: i => { gotCoupon = bag[i || 0]; openModal('coupon'); },
     setHour: (h, dow) => { Merchants.setDebugTime(h == null ? null : { hour: h, dow: dow == null ? 3 : dow }); }, get timeNow() { return Merchants.bjTime(); },
     openPrivacy: () => openModal('privacy'), startFlow, consent, get ctx() { return playerCtx(); }, get locState() { return locState; }, get behavior() { return behavior; },
